@@ -101,24 +101,24 @@ _Living section — reconciled 2026-12-05 from all cycle commits (`e9c9f1dd84` �
 
 | | |
 | --- | ---: |
-| 👥 People who contributed | **188** |
+| 👥 People who contributed | **190** |
 | 📝 Commits in the cycle (a PR landed by merge counts once) | **979** |
 | 🚦 Pull requests landed by omni-queue | **542** |
-| 🔀 Pull requests landed by merge commit | **307** |
-| 🔀 Pull requests referenced | **943** |
-| 📋 Changelog entries | **1,064** |
-| 🙌 Contributors credited in entries | **188** |
+| 🔀 Pull requests landed by merge commit | **309** |
+| 🔀 Pull requests referenced | **945** |
+| 📋 Changelog entries | **1,072** |
+| 🙌 Contributors credited in entries | **190** |
 | 🤖 Automated dependency commits | 5 |
 
 **Entries by type**
 
 | Type | Count |
 | --- | ---: |
-| 🐛 Fixes | 654 |
+| 🐛 Fixes | 660 |
 | ✨ Features | 201 |
 | 🧪 Tests | 62 |
 | 🧹 Chore | 68 |
-| 📚 Docs | 36 |
+| 📚 Docs | 38 |
 | ⚡ Performance | 20 |
 | ⚙️ CI | 14 |
 | ♻️ Refactor | 4 |
@@ -169,7 +169,7 @@ _By commits in `e9c9f1dd84..47fc79c799`, author identities consolidated via the 
 - **feat(routing):** Add an opt-in, advisory new-session routing threshold while preserving the shared account hard concurrency cap for valid affinity reuse ([#19677](https://github.com/cheaper-inference/OmniRoute/pull/19677)) — thanks @xiaoyaner0201
 - **feat(api):** add the per-request `x-omniroute-no-log` header to omit request/response payloads from call logs while keeping timestamp, model, status, duration and token counts ([#20096](https://github.com/cheaper-inference/OmniRoute/pull/20096)) — thanks @adivekar-utexas
 - **feat(sse):** Mistral now counts as an automatic-prefix-caching provider (cache-aware compression guard, cache stats) and gets a stable `prompt_cache_key` on both Chat Completions and Responses bodies ([#20111](https://github.com/cheaper-inference/OmniRoute/pull/20111)) ([#20895](https://github.com/cheaper-inference/OmniRoute/pull/20895)) — thanks @RayJW
-- **feat(cli):** `omniroute launch <tool>` starts any of 19 coding tools (Claude Code, Codex, OpenCode, Aider, Gemini CLI, Goose, Kilo and more) already wired to OmniRoute, with no configuration. Each launch joins or starts a local gateway, mints a short-lived session token scoped to the parent API key so the tool never sees a provider key, lists only the models of the providers you connected, writes the tool's config to a temp dir through env vars and flags, and on exit prints the session's requests, tokens and cost, then revokes the token. `omniroute launch --list` and `--cleanup` run on the same core, and `omniroute gateway status|keep|stop` manages the shared gateway. Thanks @kkkamur07 ([#20170](https://github.com/cheaper-inference/OmniRoute/pull/20170))
+- **feat(cli):** `omniroute launch <tool>` starts any of 19 coding tools (Claude Code, Codex, OpenCode, Aider, Gemini CLI, Goose, Kilo and more) already wired to OmniRoute, with no configuration. Each launch joins or starts a local gateway, mints a short-lived session token scoped to the parent API key so the tool never sees a provider key, lists only the models of the providers you connected, writes the tool's config to a temp dir through env vars and flags, and on exit prints the session's requests, tokens and cost, then revokes the token. `omniroute launch --list` and `--cleanup` run on the same core, and `omniroute gateway status|keep|stop` manages the shared gateway — thanks @kkkamur07 ([#20170](https://github.com/cheaper-inference/OmniRoute/pull/20170))
 - feat(routing): allow scoping task-aware routing to specific target or excluded models/combos via `targetModels` and `excludedModels` in TaskRoutingConfig (#20294) ([#20304](https://github.com/cheaper-inference/OmniRoute/pull/20304)) — thanks @rafacpti23
 - Opt-in ANTIGRAVITY_EFFORT_TIER_SELECTION lets a client's reasoning_effort choose the Antigravity tier variant (-high/-medium/-low) instead of the model's fixed default tier. ([#20342](https://github.com/cheaper-inference/OmniRoute/pull/20342)) — thanks @serenity-X
 - Command Code short plan ids (go, goat, pro, ultra, teams-pro) now resolve to their plan names, and known plans show their fixed credit cap as the quota total. ([#20347](https://github.com/cheaper-inference/OmniRoute/pull/20347)) — thanks @serenity-X
@@ -189,7 +189,7 @@ _By commits in `e9c9f1dd84..47fc79c799`, author identities consolidated via the 
 - **feat(dashboard):** self-service quota page for API key holders at `/quota/{provider}`, off by default behind the `QUOTA_SELF_PANEL` feature flag. The holder types the key and sees its share of each quota-share pool per window and how full the account is (with the `self:account-quota` scope). The page also shows the per-model limits of each account, notices for a schedule block or a per-model cap, and the key's own usage. A reading the API cannot provide is shown as unavailable with its reason, never as zero. The key is sent only as a request header, kept in `sessionStorage` unless "Remember on this device" is chosen, removed from storage when refused, and can be forgotten in one click. While the flag is off every `/quota/*` path answers 404 ([#20843](https://github.com/cheaper-inference/OmniRoute/pull/20843)) ([#20878](https://github.com/cheaper-inference/OmniRoute/pull/20878))
 - Choose when Antigravity uses Google One AI credits from Dashboard → Settings → Routing. Saved choices apply without restarting and preserve the environment fallback until explicitly changed. ([#20847](https://github.com/cheaper-inference/OmniRoute/pull/20847)) — thanks @KiaroSama
 - **feat(dashboard):** the self-service quota page (`/quota/{provider}`) gains a "Set up your tools" card. It gives ready settings for Claude Code, as a `~/.claude/settings.json` block and as shell `export` lines, and the gateway values for Claude Desktop. The models are the quota-share models the key may call. The API key appears as a placeholder unless the holder ticks "Include my key". The card sends no request and adds no route or environment variable ([#20849](https://github.com/cheaper-inference/OmniRoute/pull/20849))
-- **feat(combo):** new `decision` router strategy for Auto combos: a decider picks the model for each request and `rules` picks the account. The decider can be TypeSafe System One, your own decision URL (System One or OpenAI chat format), or one of the combo's own models called in process. Only the last user message (up to 8000 characters) and the model menu are sent; the key comes from a stored connection inside the API key's allowed connections or from `OMNIROUTE_DECISION_API_KEY`, never from the combo. Calls go through the outbound guard with no redirects, a 64 KB answer cap and a 2 s default timeout (5 s max), and any failure routes with `rules`. Off by default behind `COMBO_DECISION_ROUTER_ENABLED`; combos without a decision block do not change. The combo builder gets the settings and a Test decision button, and the TypeSafe client now uses the same guarded transport ([#20852](https://github.com/cheaper-inference/OmniRoute/pull/20852)) — thanks @BelphegorPrime, @alvinveroy, @rafacpti23 and @miguelenes
+- **feat(combo):** new `decision` router strategy for Auto combos: a decider picks the model for each request and `rules` picks the account. The decider can be TypeSafe System One, your own decision URL (System One or OpenAI chat format), or one of the combo's own models called in process. Only the last user message (up to 8000 characters) and the model menu are sent; the key comes from a stored connection inside the API key's allowed connections or from `OMNIROUTE_DECISION_API_KEY`, never from the combo. Calls go through the outbound guard with no redirects, a 64 KB answer cap and a 2 s default timeout (5 s max), and any failure routes with `rules`. Off by default behind `COMBO_DECISION_ROUTER_ENABLED`; combos without a decision block do not change. The combo builder gets the settings and a Test decision button, and the TypeSafe client now uses the same guarded transport ([#20852](https://github.com/cheaper-inference/OmniRoute/pull/20852)) — thanks @BelphegorPrime / @alvinveroy / @rafacpti23 / @miguelenes
 - **feat(api):** Quota Share pools can opt into consented lending. In `consent` mode a `hard` key passes its share only within the idle share other keys agreed to lend. Key holders set a percentage and an optional deadline with `PATCH /api/v1/me/quota/{provider}`. The default mode, `saturation`, is unchanged. A refusal at a key's share or at the pool ceiling now says when capacity returns, when the reset time is known or can be estimated. A chat refusal then also carries `Retry-After`. An embeddings refusal carries the sentence only. An absolute cap refusal carries neither ([#20855](https://github.com/cheaper-inference/OmniRoute/pull/20855)) ([#20878](https://github.com/cheaper-inference/OmniRoute/pull/20878))
 - **feat(api):** `QUOTA_PANEL_PORT` opens a dedicated port for the self-service quota page. It relays only the page, its two API routes and their aliases, and its build assets. Every other path answers 404, and only GET and HEAD are relayed. The port is off by default and binds to `127.0.0.1` unless `QUOTA_PANEL_HOST` is set ([#20856](https://github.com/cheaper-inference/OmniRoute/pull/20856)) ([#20878](https://github.com/cheaper-inference/OmniRoute/pull/20878))
 - **feat(api):** the self-service quota view and the `/quota/{provider}` page now show the key's own share of percent plan windows (Claude by OAuth, Codex). The number is the estimate the quota gate uses, read from the attribution book without writing it. For a key that may see account usage it comes with its two parts: what the key routed, and its part of usage made outside the pool. A share that cannot be read is reported as unavailable with a reason, never as zero. A pool can also opt in to member usage bars: with 3 to 20 allocated keys, of which at least three can make requests, a holder who may see account usage gets one unnamed slice per key. The option is off by default ([#20869](https://github.com/cheaper-inference/OmniRoute/pull/20869))
@@ -249,7 +249,7 @@ _By commits in `e9c9f1dd84..47fc79c799`, author identities consolidated via the 
 - **feat(providers):** Model catalogs can be synced for several providers at once from the providers page. (thanks @Nickwang684) ([#21639](https://github.com/cheaper-inference/OmniRoute/pull/21639))
 - **feat(usage):** Request logs can be filtered by account and show totals for the filtered set. (thanks @nesteacold) ([#21650](https://github.com/cheaper-inference/OmniRoute/pull/21650))
 - **feat(quota):** Antigravity accounts can opt in to the quota auto-ping. (thanks @khoipm06) ([#21661](https://github.com/cheaper-inference/OmniRoute/pull/21661))
-- **feat(openai,codex):** Add GPT-6.2 Sol and Astra for the OpenAI API and Codex. (thanks @cristianob, @raflyazf) ([#21662](https://github.com/cheaper-inference/OmniRoute/pull/21662))
+- **feat(openai,codex):** Add GPT-6.2 Sol and Astra for the OpenAI API and Codex. (thanks @cristianob / @raflyazf) ([#21662](https://github.com/cheaper-inference/OmniRoute/pull/21662))
 - **feat(nvidia):** NVIDIA NIM supports Kimi K3.1 Pro and Step 5 Preview. (thanks @gauconhihi) ([#21672](https://github.com/cheaper-inference/OmniRoute/pull/21672))
 - **feat(chatCore):** Responses report the answering model's context window in `X-OmniRoute-Context-Window`. (thanks @trieuluan) ([#21675](https://github.com/cheaper-inference/OmniRoute/pull/21675))
 - **feat(providers):** Compatible providers can preview and import only the selected models. (thanks @erlakhvir) ([#21681](https://github.com/cheaper-inference/OmniRoute/pull/21681))
@@ -355,6 +355,12 @@ _By commits in `e9c9f1dd84..47fc79c799`, author identities consolidated via the 
 
 ### 🐛 Bug Fixes
 
+- **fix(auth):** Source builds compiled with Turbopack (`next build --turbopack`, chosen automatically on hosts with more than 16 GiB of RAM or with `OMNIROUTE_USE_TURBOPACK=1`) no longer stop collecting page data for the passkey routes with "tsyringe requires a reflect polyfill": `@simplewebauthn/server` now loads through Node instead of the server bundle. The npm package and the Docker image, both built with webpack, were not affected. ([#22273](https://github.com/cheaper-inference/OmniRoute/pull/22273))
+- **fix(security):** SYNTX chat `image_url` attachments are now downloaded through the shared remote-media guard (public hosts only, HTTPS on every hop, redirects re-checked, 20 MB cap) — thanks @abhisheksharma2411
+- **fix(security):** the Obsidian WebDAV vault and the local corpus root refuse hidden folders in the home directory (`~/.ssh`, `~/.config/...`), macOS `~/Library` and Windows `AppData` (document folders such as iCloud Drive stay allowed), and any directory that contains the home directory — thanks @backryun
+- **fix(security):** the Obsidian WebDAV file service checks the saved vault folder again on every request and refuses paths that leave the vault through a symbolic link. A vault saved earlier in a folder that is now refused, or that overlaps the data directory, answers 403 until a dedicated folder is chosen in the dashboard — thanks @backryun
+- **fix(sse):** payload rules ignore and reject a path with a `__proto__`, `constructor` or `prototype` segment, so a rule can no longer write to or delete from `Object.prototype` — thanks @backryun
+- **fix(auth):** `POST /api/cli/connect` follows the dashboard sign-in policy: the management password no longer mints an access token while OIDC is the only sign-in path, or from a remote peer in passkey-only mode — thanks @backryun
 - **fix(security):** the A2A endpoint now passes a failed skill's error through `sanitizeErrorMessage()` before it reaches the client, so the `message/send` and `tasks/cancel` JSON-RPC errors, the `message/stream` failure event and the failed task's artifact no longer carry absolute paths or stack frames; the error-sanitization gate now scans `src/app/a2a` and `src/lib/a2a` ([#21149](https://github.com/cheaper-inference/OmniRoute/pull/21149))
 - **fix(ci):** The impacted unit tests (TIA) no longer gate `Fast Quality Gates`: they run in a shadow job, `Impacted unit tests (TIA shadow)`, on pull requests only, outside `Gate / Quality`, and a failing subset leaves a warning. `ci.yml` `Unit Tests (N/16)` stays the unit-suite verdict. The merge queue's base check no longer runs the unit suite under the `Fast Quality Gates` name (the shards from [#20967](https://github.com/cheaper-inference/OmniRoute/pull/20967) are gone), so a batch's gate failure is compared only with the base's gates ([#21784](https://github.com/cheaper-inference/OmniRoute/pull/21784))
 - **fix(usage):** Preserve an explicit zero cache-read count in Chat Completions → Claude responses without inventing a count when upstream did not report one. ([#20949](https://github.com/cheaper-inference/OmniRoute/pull/20949)) — thanks @KiaroSama
@@ -456,8 +462,8 @@ _By commits in `e9c9f1dd84..47fc79c799`, author identities consolidated via the 
 - **auto-combo**: Count the `import … from`, `SELECT … FROM` and `${…}` code indicators in `detectCodeComplexity` with a linear scan, and stop the `if … then` pattern in `detectReasoningDepth` from backtracking across long whitespace runs, eliminating quadratic backtracking on long lines without dropping long valid spans (#19881) ([#19916](https://github.com/cheaper-inference/OmniRoute/pull/19916)) — thanks @rafacpti23
 - **fix(api):** derived model display names drop dash-separated release dates, so `gpt-5-2025-08-07` reads `GPT-5` instead of `GPT-5.2025 08.07`. (fixes #20070) ([#20071](https://github.com/cheaper-inference/OmniRoute/pull/20071)) — thanks @Abelo9996
 - **fix(dashboard):** move the custom banned-keyword editor back to the Resilience settings tab (next to Auto Disable) instead of Security, and harden its save/load path: keywords appear only after the server accepts the PATCH, a failed settings load surfaces an error instead of a misleading empty list, the 200-character limit is enforced in the UI, and removals match by keyword value rather than index. The editor now also stays available when `/api/resilience` fails to load ([#20078](https://github.com/cheaper-inference/OmniRoute/pull/20078)) — thanks @sdfsdfw2
-- **fix(sse):** Consider fallback-excluded accounts with short retryable model lockouts when checking remaining accounts for quota exhaustion, returning the short lockout cooldown instead of a multi-hour quota reset; an excluded account that is in an account cooldown or whose own quota for the model is exhausted is still ignored ([#20084](https://github.com/cheaper-inference/OmniRoute/pull/20084), [#20083](https://github.com/cheaper-inference/OmniRoute/issues/20083)) — thanks @bojackduy and @rafacpti23
-- **fix(sse):** the usage guard computes the request body size and the input-token estimate once per request instead of on every streamed chunk that carries usage, so an upstream that repeats `usage` (for example with 0 input tokens) on each chunk no longer re-serializes and re-tokenizes a large request per chunk and starves the event loop, and a Responses passthrough stream no longer rebuilds the accounting receipt for every delta ([#20086](https://github.com/cheaper-inference/OmniRoute/issues/20086), [#20480](https://github.com/cheaper-inference/OmniRoute/issues/20480)) ([#20108](https://github.com/cheaper-inference/OmniRoute/pull/20108)) — thanks @mmatus3 and @javargasm — thanks @b84330808 / @bufftop25
+- **fix(sse):** Consider fallback-excluded accounts with short retryable model lockouts when checking remaining accounts for quota exhaustion, returning the short lockout cooldown instead of a multi-hour quota reset; an excluded account that is in an account cooldown or whose own quota for the model is exhausted is still ignored ([#20084](https://github.com/cheaper-inference/OmniRoute/pull/20084), [#20083](https://github.com/cheaper-inference/OmniRoute/issues/20083)) — thanks @bojackduy / @rafacpti23
+- **fix(sse):** the usage guard computes the request body size and the input-token estimate once per request instead of on every streamed chunk that carries usage, so an upstream that repeats `usage` (for example with 0 input tokens) on each chunk no longer re-serializes and re-tokenizes a large request per chunk and starves the event loop, and a Responses passthrough stream no longer rebuilds the accounting receipt for every delta ([#20086](https://github.com/cheaper-inference/OmniRoute/issues/20086), [#20480](https://github.com/cheaper-inference/OmniRoute/issues/20480)) ([#20108](https://github.com/cheaper-inference/OmniRoute/pull/20108)) — thanks @mmatus3 / @javargasm — thanks @b84330808 / @bufftop25
 - Roll over compact count formatting (`fmtCompact`) to `M` and `B` at rounding boundaries (e.g. 999,950 to `1.0M` and 999,999,999 to `1.0B`) to prevent displaying `1000.0K` or `1000.0M` in analytics and dashboard counts (#20068). ([#20113](https://github.com/cheaper-inference/OmniRoute/pull/20113)) — thanks @rafacpti23
 - **fix(providers):** add Gemini 4 Hydrogen specs, bare id alias, 65k output cap, and pricing rows across Antigravity, Gemini, and Vertex catalogs ([#20124](https://github.com/cheaper-inference/OmniRoute/issues/20124)) ([#20268](https://github.com/cheaper-inference/OmniRoute/pull/20268)) — thanks @xiaoyaner0201 / @rafacpti23
 - **fix(resilience):** an upstream `Retry-After: <seconds>` hint keeps its full duration instead of losing the milliseconds between parsing and use, which intermittently cooled the connection a millisecond short of what the provider asked for ([#20145](https://github.com/cheaper-inference/OmniRoute/pull/20145)) — thanks @matiasbaglieri
@@ -688,7 +694,7 @@ _By commits in `e9c9f1dd84..47fc79c799`, author identities consolidated via the 
 - **fix(sse):** Non-streaming Antigravity/Gemini responses no longer return the synthetic `reason` placeholder as the arguments of a parameter-less tool call. The buffered SSE body is already OpenAI-shaped, so its tool calls skipped the placeholder cleanup ([#21206](https://github.com/cheaper-inference/OmniRoute/pull/21206)). — thanks @AyhamJo7
 - **fix(dashboard):** the free-tier card shows its keyless count, empty-table row, ToS column and freshness line in the dashboard language, labels the shipped catalog date as its curation date instead of an update, and shows a loading status and a load-failure warning instead of an empty card ([#21209](https://github.com/cheaper-inference/OmniRoute/pull/21209))
 - **fix(radar):** a cached Radar feed built before the catalog the release ships is no longer applied, turning the sync off removes the cached feeds, an unchanged feed version no longer triggers a full download every hour, referrals refresh every 6 hours, and `omniroute_radar_catalog` reports `meta.olderThanRelease` ([#21210](https://github.com/cheaper-inference/OmniRoute/pull/21210))
-- **fix(api):** Preserve connection-level custom headers when editing or clearing the inherited headers of a compatible provider node (#21228 — thanks @AyhamJo7 and @rafacpti23).
+- **fix(api):** Preserve connection-level custom headers when editing or clearing the inherited headers of a compatible provider node (#21228 — thanks @AyhamJo7 / @rafacpti23).
 - **fix(providers):** Recognize Krea K3 Edit and Gemini Nano Banana 2.1 in OpenRouter image-edit combos. Krea K3 Edit requires a reference image and is excluded from image generation ([#21271](https://github.com/cheaper-inference/OmniRoute/pull/21271)). — thanks @tiangao88
 - **fix(release):** the Radar export now writes the public real free-token total (`computePublicFreeHeadline()`, ToS-avoid rows excluded), so the Radar shows the same ~90M as the README and the facts ([#21273](https://github.com/cheaper-inference/OmniRoute/pull/21273))
 - **fix(translators):** Honor fixed Gemini 4 model tiers by default, preserve native `xhigh` and explicit reasoning controls, and keep Gemini 3.5 Flash-Lite thinking controls compatible with existing OpenAI requests. ([#21280](https://github.com/cheaper-inference/OmniRoute/pull/21280)) — thanks @KiaroSama
@@ -725,7 +731,7 @@ _By commits in `e9c9f1dd84..47fc79c799`, author identities consolidated via the 
 - **fix(providers):** keyless compatible endpoints pass validation instead of sending empty auth headers. (thanks @mj10612) ([#21583](https://github.com/cheaper-inference/OmniRoute/pull/21583))
 - **fix(sse):** Anthropic streams that drop mid-response now end with a retryable `overloaded_error` event. (thanks @faisalcayunda) ([#21588](https://github.com/cheaper-inference/OmniRoute/pull/21588))
 - **fix(translator):** OpenCode Go GPT models no longer fail when the request carries `temperature`. (thanks @cristianob) ([#21589](https://github.com/cheaper-inference/OmniRoute/pull/21589))
-- **fix(audio):** Audio transcriptions now forward `timestamp_granularities` for `verbose_json` responses. (thanks @helmipradita, @nndoo) ([#21590](https://github.com/cheaper-inference/OmniRoute/pull/21590))
+- **fix(audio):** Audio transcriptions now forward `timestamp_granularities` for `verbose_json` responses. (thanks @helmipradita / @nndoo) ([#21590](https://github.com/cheaper-inference/OmniRoute/pull/21590))
 - **fix(translator):** `tool_choice` now survives the Chat Completions to Responses translation. (thanks @youssefvdel) ([#21591](https://github.com/cheaper-inference/OmniRoute/pull/21591))
 - **fix(sse):** Bypass replies return JSON when the request omits `stream`. (thanks @minhnhat166) ([#21592](https://github.com/cheaper-inference/OmniRoute/pull/21592))
 - **fix(provider-nodes):** Validating an unreachable provider node now reports `valid: false` with the cause instead of a server error. (thanks @minhnhat166) ([#21595](https://github.com/cheaper-inference/OmniRoute/pull/21595))
@@ -737,7 +743,7 @@ _By commits in `e9c9f1dd84..47fc79c799`, author identities consolidated via the 
 - **fix(combos):** Command Code live models now appear in the combo model picker. (thanks @hafizhlf) ([#21604](https://github.com/cheaper-inference/OmniRoute/pull/21604))
 - **fix(capabilities):** Command Code models now advertise the real 200k output-token cap. (thanks @aniruddhaadak80) ([#21606](https://github.com/cheaper-inference/OmniRoute/pull/21606))
 - **fix(dashboard):** The update check uses the installed CLI version and asks for a restart instead of re-offering the same update. (thanks @IlyaKhalafi) ([#21607](https://github.com/cheaper-inference/OmniRoute/pull/21607))
-- **fix(anthropic):** Official API-key requests no longer send the Claude Code identity preamble or its beta header. (thanks @mj10612, @IEatCodeDaily, @zierocode) ([#21608](https://github.com/cheaper-inference/OmniRoute/pull/21608))
+- **fix(anthropic):** Official API-key requests no longer send the Claude Code identity preamble or its beta header. (thanks @mj10612 / @IEatCodeDaily / @zierocode) ([#21608](https://github.com/cheaper-inference/OmniRoute/pull/21608))
 - **fix(claude):** Thinking signatures are no longer forwarded to non-Claude targets. (thanks @KimToehler) ([#21615](https://github.com/cheaper-inference/OmniRoute/pull/21615))
 - **fix(codex):** Remote images are inlined as data URIs for Codex, and private or invalid targets are refused. (thanks @anojndr) ([#21617](https://github.com/cheaper-inference/OmniRoute/pull/21617))
 - **fix(responses):** Copilot context-overflow errors now surface as `context_length_exceeded`. (thanks @mj10612) ([#21618](https://github.com/cheaper-inference/OmniRoute/pull/21618))
@@ -750,7 +756,7 @@ _By commits in `e9c9f1dd84..47fc79c799`, author identities consolidated via the 
 - **fix(translator):** DeepSeek DSML tool-call text in streams is converted into tool calls. (thanks @nesteacold) ([#21636](https://github.com/cheaper-inference/OmniRoute/pull/21636))
 - **fix(quota):** Quota errors returned with HTTP 200 now lock out only that account until its reset time. (thanks @fanyzp) ([#21638](https://github.com/cheaper-inference/OmniRoute/pull/21638)) — thanks @t3z4
 - **fix(translator):** Automatic thinking requests resolve to a valid reasoning effort on OpenAI-format upstreams. (thanks @xxntti3n) ([#21647](https://github.com/cheaper-inference/OmniRoute/pull/21647))
-- **fix(kiro):** Kiro requests use the current Kiro IDE client identity. (thanks @sys6101, @glud123) ([#21648](https://github.com/cheaper-inference/OmniRoute/pull/21648))
+- **fix(kiro):** Kiro requests use the current Kiro IDE client identity. (thanks @sys6101 / @glud123) ([#21648](https://github.com/cheaper-inference/OmniRoute/pull/21648))
 - **fix(transport):** HTTP/1.1 can be pinned for upstream hosts that reset HTTP/2 streams. (thanks @nesteacold) ([#21649](https://github.com/cheaper-inference/OmniRoute/pull/21649)) — thanks @xxxxxxxxxxxxx
 - **fix(combo):** Combos move to the next target when one returns an empty 200. (thanks @blockloop) ([#21651](https://github.com/cheaper-inference/OmniRoute/pull/21651))
 - **fix(browser-pool):** Pages that are still serving a request are no longer closed by the pool's sweeps. (thanks @mj10612) ([#21658](https://github.com/cheaper-inference/OmniRoute/pull/21658))
@@ -1015,6 +1021,8 @@ _By commits in `e9c9f1dd84..47fc79c799`, author identities consolidated via the 
 
 ### 📝 Maintenance
 
+- **docs(i18n):** retranslate the documentation mirrors for v3.8.55: 151 English sources across the 66 locales, audited for lost references and structure (direct commits `3b4b8f7ede`, `3a3e817aa9`, `0a0a36db8d`)
+- **docs(i18n):** re-sync the `CLAUDE.md` mirrors ([#22249](https://github.com/cheaper-inference/OmniRoute/pull/22249))
 - **test(sse):** Guard native Claude streaming through Cheaper Inference: upstream-reported usage in message_start/message_delta is recorded as reported tokens with a price, and a stream without usage is recorded as estimated (KEA-9953). ([#21887](https://github.com/cheaper-inference/OmniRoute/pull/21887))
 - **docs(readme):** dark-theme polish to match the site: the two card diagrams highlight in the kit copper instead of green, the Pollinations, Roo Code and Qoder icons follow the reader's theme, the remaining shields.io badges use copper on ink (partner tags keep their own colors) and the video placeholders use the site surface color. ([#21264](https://github.com/cheaper-inference/OmniRoute/pull/21264))
 - **docs(readme):** the dashboard screenshot at the top of the README follows the reader's theme: a dark capture joins the light one, and both now show the v3.8.55 Usage page with the same sample data. ([#22078](https://github.com/cheaper-inference/OmniRoute/pull/22078))
@@ -1231,6 +1239,8 @@ _By commits in `e9c9f1dd84..47fc79c799`, author identities consolidated via the 
 - **docs(skills):** synchronize reviewed VS Code combo routes ([#20636](https://github.com/cheaper-inference/OmniRoute/pull/20636))
 
 
+
+
 ### 🙌 Contributors
 
 Thanks to everyone whose work landed in v3.8.55:
@@ -1239,6 +1249,7 @@ Thanks to everyone whose work landed in v3.8.55:
 | --- | --- |
 | [@70nyIT](https://github.com/70nyIT) | #21547 |
 | [@Abelo9996](https://github.com/Abelo9996) | #20071 |
+| [@abhisheksharma2411](https://github.com/abhisheksharma2411) | direct commit / report |
 | [@adevwithpurpose](https://github.com/adevwithpurpose) | #19876, #19877, #21863 |
 | [@adivekar-utexas](https://github.com/adivekar-utexas) | #20096 |
 | [@afonsoft](https://github.com/afonsoft) | #20095 |
@@ -1248,6 +1259,7 @@ Thanks to everyone whose work landed in v3.8.55:
 | [@AlejandroAkbal](https://github.com/AlejandroAkbal) | direct commit / report |
 | [@Alexi5000](https://github.com/Alexi5000) | direct commit / report |
 | [@Alirezajalilii](https://github.com/Alirezajalilii) | direct commit / report |
+| [@alvinveroy](https://github.com/alvinveroy) | #20852 |
 | [@Amix29](https://github.com/Amix29) | direct commit / report |
 | [@AMSeify](https://github.com/AMSeify) | direct commit / report |
 | [@AndreAlmeidaDC](https://github.com/AndreAlmeidaDC) | #19831 |
@@ -1261,6 +1273,7 @@ Thanks to everyone whose work landed in v3.8.55:
 | [@ayenz](https://github.com/ayenz) | direct commit / report |
 | [@AyhamJo7](https://github.com/AyhamJo7) | #21051, #21163, #21187, #21206, #21228 |
 | [@b84330808](https://github.com/b84330808) | #20108 |
+| [@backryun](https://github.com/backryun) | direct commit / report |
 | [@BelphegorPrime](https://github.com/BelphegorPrime) | #20852 |
 | [@binyangzhu000-sudo](https://github.com/binyangzhu000-sudo) | direct commit / report |
 | [@Bl0ck154](https://github.com/Bl0ck154) | #18738, #19258, #19592, #19667, #19680, #19681, #19867, #19890, #19948, #19949, #19950, #20178, #20331 |
@@ -1301,6 +1314,7 @@ Thanks to everyone whose work landed in v3.8.55:
 | [@gauconhihi](https://github.com/gauconhihi) | direct commit / report |
 | [@gebclogic](https://github.com/gebclogic) | direct commit / report |
 | [@ggdayup](https://github.com/ggdayup) | #20088 |
+| [@glud123](https://github.com/glud123) | direct commit / report |
 | [@gorquan](https://github.com/gorquan) | #21060 |
 | [@guiguan](https://github.com/guiguan) | #20581 |
 | [@hafizhlf](https://github.com/hafizhlf) | direct commit / report |
@@ -1309,10 +1323,12 @@ Thanks to everyone whose work landed in v3.8.55:
 | [@Horyzonal](https://github.com/Horyzonal) | direct commit / report |
 | [@HouMinXi](https://github.com/HouMinXi) | #19665, #19670, #20712, #20739, #20796, #20896, #21854, #22184 |
 | [@huzky-v](https://github.com/huzky-v) | #20293 |
+| [@IEatCodeDaily](https://github.com/IEatCodeDaily) | direct commit / report |
 | [@IlyaKhalafi](https://github.com/IlyaKhalafi) | direct commit / report |
 | [@insoln](https://github.com/insoln) | #20985, #21084 |
 | [@isaquetrade](https://github.com/isaquetrade) | #21839 |
 | [@Jaaay50](https://github.com/Jaaay50) | direct commit / report |
+| [@javargasm](https://github.com/javargasm) | #20108 |
 | [@Jeremi16](https://github.com/Jeremi16) | direct commit / report |
 | [@jinkun1998](https://github.com/jinkun1998) | direct commit / report |
 | [@jsapede](https://github.com/jsapede) | direct commit / report |
@@ -1329,6 +1345,7 @@ Thanks to everyone whose work landed in v3.8.55:
 | [@KietNguyen112](https://github.com/KietNguyen112) | direct commit / report |
 | [@KimToehler](https://github.com/KimToehler) | direct commit / report |
 | [@Kizuno18](https://github.com/Kizuno18) | #20471 |
+| [@kkkamur07](https://github.com/kkkamur07) | direct commit / report |
 | [@knowhycodata](https://github.com/knowhycodata) | direct commit / report |
 | [@krzemienski](https://github.com/krzemienski) | #19973, #19995 |
 | [@kunalhedaoodevops](https://github.com/kunalhedaoodevops) | direct commit / report |
@@ -1343,6 +1360,7 @@ Thanks to everyone whose work landed in v3.8.55:
 | [@maxmad64bis](https://github.com/maxmad64bis) | #18804, #20370, #20458, #20560 |
 | [@mcspanky802](https://github.com/mcspanky802) | #20554 |
 | [@megamen32](https://github.com/megamen32) | #20634 |
+| [@miguelenes](https://github.com/miguelenes) | #20852 |
 | [@mingyangtech666](https://github.com/mingyangtech666) | direct commit / report |
 | [@minhnhat166](https://github.com/minhnhat166) | direct commit / report |
 | [@mj10612](https://github.com/mj10612) | direct commit / report |
@@ -1357,6 +1375,7 @@ Thanks to everyone whose work landed in v3.8.55:
 | [@Nickwang684](https://github.com/Nickwang684) | direct commit / report |
 | [@NightOnee](https://github.com/NightOnee) | direct commit / report |
 | [@nitsuah](https://github.com/nitsuah) | direct commit / report |
+| [@nndoo](https://github.com/nndoo) | direct commit / report |
 | [@nplong90](https://github.com/nplong90) | direct commit / report |
 | [@ntdatt812](https://github.com/ntdatt812) | direct commit / report |
 | [@omar-nahhas](https://github.com/omar-nahhas) | direct commit / report |
@@ -1364,7 +1383,8 @@ Thanks to everyone whose work landed in v3.8.55:
 | [@PetWolowitz](https://github.com/PetWolowitz) | #21144 |
 | [@PGSCOM](https://github.com/PGSCOM) | #20841, #21119 |
 | [@phuongvm](https://github.com/phuongvm) | direct commit / report |
-| [@rafacpti23](https://github.com/rafacpti23) | #19788, #19798, #19804, #19807, #19812, #19844, #19845, #19846, #19848, #19851, #19914, #19916, #20102, #20113, #20115, #20248, #20255, #20263, #20268, #20270, #20272, #20275, #20284, #20286, #20292, #20299, #20304, #20319, #20320, #20321, #20463, #20464, #20465, #20467, #20468, #21138, #21530 |
+| [@rafacpti23](https://github.com/rafacpti23) | #19788, #19798, #19804, #19807, #19812, #19844, #19845, #19846, #19848, #19851, #19914, #19916, #20083, #20102, #20113, #20115, #20248, #20255, #20263, #20268, #20270, #20272, #20275, #20284, #20286, #20292, #20299, #20304, #20319, #20320, #20321, #20463, #20464, #20465, #20467, #20468, #20852, #21138, #21228, #21530 |
+| [@raflyazf](https://github.com/raflyazf) | direct commit / report |
 | [@Rahulsharma0810](https://github.com/Rahulsharma0810) | #21062, #21063 |
 | [@RaviTharuma](https://github.com/RaviTharuma) | #20517 |
 | [@RayJW](https://github.com/RayJW) | #20895 |
@@ -1407,6 +1427,7 @@ Thanks to everyone whose work landed in v3.8.55:
 | [@yourspraveen](https://github.com/yourspraveen) | #18671, #21898 |
 | [@youssefvdel](https://github.com/youssefvdel) | direct commit / report |
 | [@zerafachris](https://github.com/zerafachris) | #20211, #20685, #20857, #20960, #20990, #21124, #21125, #21410 |
+| [@zierocode](https://github.com/zierocode) | direct commit / report |
 | [@ZIRAN456](https://github.com/ZIRAN456) | direct commit / report |
 | [@diegosouzapw](https://github.com/diegosouzapw) | maintainer |
 
