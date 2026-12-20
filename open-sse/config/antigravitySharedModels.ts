@@ -35,6 +35,34 @@ export const ANTIGRAVITY_SHARED_MODELS = Object.freeze([
     supportsVision: true,
     toolCalling: true,
   },
+  // Gemini 4 Helium tiers (advertised by live `:fetchAvailableModels`; the family id has no "4")
+  {
+    id: "gemini-helium-high",
+    name: "Gemini Helium (High)",
+    contextLength: 1048576,
+    maxOutputTokens: 65535,
+    supportsReasoning: true,
+    supportsVision: true,
+    toolCalling: true,
+  },
+  {
+    id: "gemini-helium-medium",
+    name: "Gemini Helium (Medium)",
+    contextLength: 1048576,
+    maxOutputTokens: 65535,
+    supportsReasoning: true,
+    supportsVision: true,
+    toolCalling: true,
+  },
+  {
+    id: "gemini-helium-low",
+    name: "Gemini Helium (Low)",
+    contextLength: 1048576,
+    maxOutputTokens: 65535,
+    supportsReasoning: true,
+    supportsVision: true,
+    toolCalling: true,
+  },
   // Gemini 4 Neon tiers (advertised by live `:fetchAvailableModels` for Pro/Ultra plans)
   {
     id: "gemini-4-neon-xhigh",
