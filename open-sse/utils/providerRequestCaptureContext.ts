@@ -47,6 +47,22 @@ export function currentHttpAttemptCollector(): HttpAttemptCollector | undefined 
   return captureState.context.getStore()?.capture?.httpAttempts;
 }
 
+/** Missing request context is not permission to retain a request payload. */
+export function currentProviderNoLog(): boolean {
+  return captureState.context.getStore()?.capture?.noLog !== false;
+}
+
+/**
+ * noLog from an enclosing provider request capture, or null when there is no capture.
+ * Background operations outside a capture are not forced into noLog; a capture whose
+ * policy is unset fails closed.
+ */
+export function currentCaptureNoLog(): boolean | null {
+  const capture = captureState.context.getStore()?.capture;
+  if (!capture) return null;
+  return capture.noLog !== false;
+}
+
 /**
  * True while a provider request is being dispatched: inside runWithCapture and before its
  * fn settles. A fetch the executor leaves running after it returns (a background

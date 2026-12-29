@@ -62,9 +62,12 @@ export function getAntigravityCredentialsOAuthUserAgent(
 }
 
 export function resolveAntigravityClientVersion(
-  profile: AntigravityClientProfile
+  profile: AntigravityClientProfile,
+  fetchImpl?: typeof fetch
 ): Promise<string> {
-  return profile === "cli" ? resolveAntigravityCliVersion() : resolveAntigravityIdeVersion();
+  return profile === "cli"
+    ? resolveAntigravityCliVersion(fetchImpl)
+    : resolveAntigravityIdeVersion(fetchImpl);
 }
 
 function removeHeaderCaseInsensitive(headers: Record<string, string>, name: string): void {

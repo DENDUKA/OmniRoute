@@ -58,6 +58,7 @@ export const HIDEABLE_SIDEBAR_ITEM_IDS = [
   "logs-proxy",
   "logs-console",
   "logs-timeline",
+  "antigravity-http-diagnostics",
   "conversations",
   "logs-activity",
   "health",

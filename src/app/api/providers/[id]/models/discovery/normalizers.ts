@@ -27,6 +27,11 @@ import {
 } from "@omniroute/open-sse/services/antigravityProjectBootstrap.ts";
 import { persistDiscoveredAntigravityProjectId } from "@omniroute/open-sse/services/antigravityProjectPersist.ts";
 import { createAntigravityCliFetch } from "@omniroute/open-sse/utils/antigravityGoFetch.ts";
+import {
+  ensureAntigravityDiagnosticFetch,
+  runWithAntigravityDiagnosticContext,
+  runWithAntigravitySendMeta,
+} from "@omniroute/open-sse/utils/antigravityHttpDiagnostics.ts";
 import { collapseProviderPrefix } from "@/shared/utils/modelIdPrefix";
 import { hasPayloadPaidEvidence } from "@/shared/utils/payloadFreeEvidence";
 import { requiresLiveFreeEvidence } from "@/shared/utils/freeModels";
@@ -230,15 +235,25 @@ function discoverAntigravityProject(
   accessToken: string,
   fetchImpl: Parameters<typeof ensureAntigravityProjectAssigned>[1],
   profile: AntigravityClientProfile,
-  authMethod: unknown
+  authMethod: unknown,
+  connectionId?: string | null
 ) {
-  return ensureAntigravityProjectAssigned(
-    accessToken,
-    fetchImpl,
-    profile,
-    undefined,
-    undefined,
-    authMethod
+  return runWithAntigravityDiagnosticContext(
+    {
+      operation: "load_code_assist",
+      provider: "antigravity",
+      connectionId: connectionId ?? null,
+      background: true,
+    },
+    () =>
+      ensureAntigravityProjectAssigned(
+        accessToken,
+        fetchImpl,
+        profile,
+        undefined,
+        undefined,
+        authMethod
+      )
   );
 }
 
@@ -264,64 +279,115 @@ export async function fetchAntigravityDiscoveryModelsCached(
   const inflight = antigravityDiscoveryInflight.get(cacheKey);
   if (inflight) return inflight;
 
-  const promise = (async () => {
-    await resolveAntigravityClientVersion(profile);
-    const cliFetch = createAntigravityCliFetch(profile, { provider });
-    const discovered = await discoverAntigravityProject(accessToken, cliFetch, profile, authMethod);
-    if (isUsableAntigravityProjectId(discovered)) {
-      // #8491: persist the recovered id so it survives the next token refresh
-      // or process restart instead of being silently rediscovered every time.
-      await persistDiscoveredAntigravityProjectId(
-        connectionId,
-        discovered,
-        asRecord(providerSpecificData)
-      );
-    }
-
-    // The first attempt that produced no model explains the fallback.
-    let failure: DiscoveryFailure | undefined;
-
-    for (const discoveryUrl of [
-      ...getAntigravityFetchAvailableModelsUrls(),
-      ...getAntigravityModelsDiscoveryUrls(),
-    ]) {
-      try {
-        const response = await safeOutboundFetch(discoveryUrl, {
-          ...SAFE_OUTBOUND_FETCH_PRESETS.modelsDiscovery,
-          guard: getProviderOutboundGuard(),
-          proxyConfig: proxy,
-          method: "POST",
-          headers: getAntigravityContentHeaders(profile, accessToken, authMethod),
-          body: JSON.stringify({}),
-          ...(profile === "cli" ? { fetchFn: cliFetch } : {}),
+  const promise = (async () =>
+    runWithAntigravityDiagnosticContext(
+      {
+        operation: "models_discovery",
+        provider,
+        connectionId: connectionId ?? null,
+        background: true,
+      },
+      async () => {
+        await runWithAntigravityDiagnosticContext(
+          {
+            operation: "version_feed",
+            provider,
+            connectionId: connectionId ?? null,
+            background: true,
+          },
+          () =>
+            resolveAntigravityClientVersion(
+              profile,
+              ensureAntigravityDiagnosticFetch(fetch, {
+                transport: "node_fetch",
+                provider,
+                connectionId: connectionId ?? null,
+              })
+            )
+        );
+        const cliFetch = createAntigravityCliFetch(profile, {
+          provider,
+          connectionId: connectionId ?? null,
         });
-
-        if (!response.ok) {
-          const errorText = await response.text();
-          console.warn(
-            `[models] ${provider} discovery failed at ${discoveryUrl} (${response.status}): ${errorText}`
+        const discovered = await discoverAntigravityProject(
+          accessToken,
+          cliFetch,
+          profile,
+          authMethod,
+          connectionId
+        );
+        if (isUsableAntigravityProjectId(discovered)) {
+          // #8491: persist the recovered id so it survives the next token refresh
+          // or process restart instead of being silently rediscovered every time.
+          await persistDiscoveredAntigravityProjectId(
+            connectionId,
+            discovered,
+            asRecord(providerSpecificData)
           );
-          failure = failure ?? { status: response.status };
-          continue;
         }
 
-        const models = filterUserCallableAntigravityModels(
-          normalizeAntigravityModelsResponse(await response.json()),
-          provider
-        ).map((model) => mapAntigravityModelForClient(model, provider));
-        if (models.length > 0) {
-          return { models };
+        // The first attempt that produced no model explains the fallback.
+        let failure: DiscoveryFailure | undefined;
+        const discoveryFetch = ensureAntigravityDiagnosticFetch(
+          profile === "cli"
+            ? cliFetch
+            : (fetchInput, fetchInit) => fetch(fetchInput, fetchInit),
+          {
+            transport: "node_fetch",
+            provider,
+            connectionId: connectionId ?? null,
+          }
+        );
+
+        const discoveryUrls = [
+          ...getAntigravityFetchAvailableModelsUrls(),
+          ...getAntigravityModelsDiscoveryUrls(),
+        ];
+        for (let discoveryIndex = 0; discoveryIndex < discoveryUrls.length; discoveryIndex++) {
+          const discoveryUrl = discoveryUrls[discoveryIndex];
+          try {
+            const response = await runWithAntigravitySendMeta(
+              { retryReason: discoveryIndex > 0 ? "endpoint_fallback" : undefined },
+              () =>
+                safeOutboundFetch(discoveryUrl, {
+                  ...SAFE_OUTBOUND_FETCH_PRESETS.modelsDiscovery,
+                  guard: getProviderOutboundGuard(),
+                  proxyConfig: proxy,
+                  method: "POST",
+                  headers: getAntigravityContentHeaders(profile, accessToken, authMethod),
+                  body: JSON.stringify({}),
+                  fetchFn: discoveryFetch,
+                })
+            );
+
+            if (!response.ok) {
+              const errorText = await response.text();
+              console.warn(
+                `[models] ${provider} discovery failed at ${discoveryUrl} (${response.status}): ${errorText}`
+              );
+              failure = failure ?? { status: response.status };
+              continue;
+            }
+
+            const models = filterUserCallableAntigravityModels(
+              normalizeAntigravityModelsResponse(await response.json()),
+              provider
+            ).map((model) => mapAntigravityModelForClient(model, provider));
+            if (models.length > 0) {
+              return { models };
+            }
+            failure = failure ?? { code: "EMPTY_CATALOG" };
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            console.warn(`[models] ${provider} discovery threw for ${discoveryUrl}: ${message}`);
+            failure = failure ?? {};
+          }
         }
-        failure = failure ?? { code: "EMPTY_CATALOG" };
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        console.warn(`[models] ${provider} discovery threw for ${discoveryUrl}: ${message}`);
-        failure = failure ?? {};
+
+        return { models: [], ...(failure ? { failure } : {}) };
       }
-    }
-
-    return { models: [], ...(failure ? { failure } : {}) };
-  })().finally(() => {
+    )
+  )().finally(() => {
     antigravityDiscoveryInflight.delete(cacheKey);
   });
 

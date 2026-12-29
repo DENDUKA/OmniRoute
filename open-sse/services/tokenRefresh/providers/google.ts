@@ -3,16 +3,37 @@
 // provenance notes (ported idea from KooshaPari's PR #7338, redone on tip).
 import { OAUTH_ENDPOINTS } from "../../../config/constants.ts";
 import { createAntigravityCliFetch } from "../../../utils/antigravityGoFetch.ts";
+import {
+  ensureAntigravityDiagnosticFetch,
+  isAntigravityDiagnosticsEnabledForSend,
+  runWithAntigravityRefreshContext,
+} from "../../../utils/antigravityHttpDiagnostics.ts";
 import { runCommittedWithProxyContext } from "../../../utils/proxyFetch.ts";
 import { buildFormParams } from "../shared.ts";
 
-type GoogleRefreshOptions = { provider?: string; clientProfile?: string | null };
+type GoogleRefreshOptions = {
+  provider?: string;
+  clientProfile?: string | null;
+  connectionId?: string | null;
+};
 
 function selectGoogleRefreshFetch(options?: GoogleRefreshOptions) {
   const provider = typeof options?.provider === "string" ? options.provider.toLowerCase() : "";
-  return (provider === "antigravity" || provider === "agy") && options?.clientProfile === "cli"
-    ? createAntigravityCliFetch("cli", { provider })
-    : fetch;
+  const antigravity = provider === "antigravity" || provider === "agy";
+  if (antigravity && options?.clientProfile === "cli") {
+    return createAntigravityCliFetch("cli", {
+      provider,
+      connectionId: options?.connectionId ?? null,
+    });
+  }
+  if (antigravity && isAntigravityDiagnosticsEnabledForSend()) {
+    return ensureAntigravityDiagnosticFetch(fetch, {
+      transport: "node_fetch",
+      provider,
+      connectionId: options?.connectionId ?? null,
+    });
+  }
+  return fetch;
 }
 
 /**
@@ -26,28 +47,46 @@ export async function refreshGoogleToken(
   proxyConfig: unknown = null,
   options?: GoogleRefreshOptions
 ) {
+  const provider = typeof options?.provider === "string" ? options.provider.toLowerCase() : "";
+  const antigravity = provider === "antigravity" || provider === "agy";
   const googleFetch = selectGoogleRefreshFetch(options);
-  const response = await runCommittedWithProxyContext(proxyConfig, () =>
-    googleFetch(OAUTH_ENDPOINTS.google.token, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        Accept: "application/json",
-      },
-      body: buildFormParams({
-        grant_type: "refresh_token",
-        refresh_token: refreshToken,
-        client_id: clientId,
-        client_secret: clientSecret,
-      }),
-    })
-  );
+  const send = () =>
+    runCommittedWithProxyContext(proxyConfig, () =>
+      googleFetch(OAUTH_ENDPOINTS.google.token, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          Accept: "application/json",
+        },
+        body: buildFormParams({
+          grant_type: "refresh_token",
+          refresh_token: refreshToken,
+          client_id: clientId,
+          client_secret: clientSecret,
+        }),
+      })
+    );
+  // A refresh invoked by a client request inherits that request's logicalId and noLog
+  // policy from the enclosing diagnostic context. A standalone background refresh starts
+  // an explicit background context with its own logical id.
+  const response = antigravity
+    ? await runWithAntigravityRefreshContext(
+        {
+          operation: "oauth_refresh",
+          provider,
+          connectionId: options?.connectionId ?? null,
+        },
+        send
+      )
+    : await send();
 
   if (!response.ok) {
     const errorText = await response.text();
+    // Never copy the token endpoint's body into application logs: it can echo
+    // the refresh token or client secret. The diagnostic journal stores the
+    // full exchange only when explicitly enabled and allowed by noLog.
     log?.error?.("TOKEN_REFRESH", "Failed to refresh Google token", {
       status: response.status,
-      error: errorText.slice(0, 200),
     });
 
     // Detect unrecoverable token (invalid_grant = revoked / expired refresh token)

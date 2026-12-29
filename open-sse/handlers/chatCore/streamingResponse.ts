@@ -50,6 +50,7 @@ import { FORMATS } from "../../translator/formats.ts";
 import { COLORS } from "../../utils/stream.ts";
 
 import * as tokens from "../../services/tokenRefresh.ts";
+import { runWithAntigravityRequestContext } from "../../utils/antigravityHttpDiagnostics.ts";
 
 import { runWithCapture } from "../../utils/providerRequestLogging.ts";
 
@@ -173,7 +174,10 @@ import {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- deps bag mirrors the barrel closure
 type Loose = any;
 
-export type StreamingDeps = Record<string, Loose> & { cachePrincipalId?: string | null };
+export type StreamingDeps = Record<string, Loose> & {
+  cachePrincipalId?: string | null;
+  noLogEnabled?: boolean;
+};
 
 export async function runStreamingResponse(deps: StreamingDeps) {
   const result = await runStreamingResponseInner(deps);
@@ -232,6 +236,7 @@ async function runStreamingResponseInner(deps: StreamingDeps) {
     sourceFormat,
     startTime,
     traceId,
+    noLogEnabled,
     stream,
     streamController,
     syncExecuteTranslatedBody,
@@ -884,28 +889,41 @@ async function runStreamingResponseInner(deps: StreamingDeps) {
       copilotToken?: string;
     };
     try {
-      newCredentials = (await raceClientAbort(
-        tokens.refreshWithRetry(
-          () =>
-            tokens.runWithCasGuard(
-              casReread ? { expectedRefreshToken: attemptedRefreshToken, reread: casReread } : null,
+      newCredentials = (await runWithAntigravityRequestContext(
+        {
+          logicalId: String(correlationId || traceId),
+          operation: "oauth_refresh",
+          provider,
+          connectionId: casConnectionId || null,
+          model: effectiveModel,
+          noLog: Boolean(noLogEnabled),
+        },
+        () =>
+          raceClientAbort(
+            tokens.refreshWithRetry(
               () =>
-                tokens.runWithOnPersist(persistFn, () =>
-                  executor.refreshCredentials(credentials, log)
-                )
+                tokens.runWithCasGuard(
+                  casReread
+                    ? { expectedRefreshToken: attemptedRefreshToken, reread: casReread }
+                    : null,
+                  () =>
+                    tokens.runWithOnPersist(persistFn, () =>
+                      executor.refreshCredentials(credentials, log)
+                    )
+                ),
+              3,
+              log,
+              provider, // Explicitly pass the provider to avoid universally tripping the "unknown" circuit breaker
+              {
+                ...(casConnectionId ? { connectionId: casConnectionId } : {}),
+                scope: resilienceSettings.tokenRefreshBreaker.scope,
+                failureThreshold: resilienceSettings.tokenRefreshBreaker.failureThreshold,
+                cooldownMs: resilienceSettings.tokenRefreshBreaker.cooldownMs,
+                signal: refreshSignal,
+              }
             ),
-          3,
-          log,
-          provider, // Explicitly pass the provider to avoid universally tripping the "unknown" circuit breaker
-          {
-            ...(casConnectionId ? { connectionId: casConnectionId } : {}),
-            scope: resilienceSettings.tokenRefreshBreaker.scope,
-            failureThreshold: resilienceSettings.tokenRefreshBreaker.failureThreshold,
-            cooldownMs: resilienceSettings.tokenRefreshBreaker.cooldownMs,
-            signal: refreshSignal,
-          }
-        ),
-        refreshSignal
+            refreshSignal
+          )
       )) as null | {
         accessToken?: string;
         copilotToken?: string;

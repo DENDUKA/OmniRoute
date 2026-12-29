@@ -65,6 +65,8 @@ import {
 import { runWithProxyContext } from "@omniroute/open-sse/utils/proxyFetch.ts";
 import { attachOmniRouteMetaHeaders } from "@/domain/omnirouteResponseMeta";
 import { generateRequestId } from "@/shared/utils/requestId";
+import { resolveIncomingCorrelationId } from "@/shared/utils/correlationPreserve";
+import { resolveNoLogEnabled } from "@omniroute/open-sse/handlers/chatCore/headers.ts";
 import { getSpecialtyModelsResponse } from "@/app/api/v1/_shared/specialtyCatalog";
 import { enforceClientApiRouteAuth } from "@/shared/utils/clientApiRouteAuth";
 import {
@@ -184,6 +186,11 @@ async function postHandler(request, _context) {
   // Enforce API key policies (model restrictions + budget limits)
   const policy = await enforceApiKeyPolicy(request, body.model, { comboRouting: "exact" });
   if (policy.rejection) return policy.rejection;
+  // Same per-key `no_log` / `x-omniroute-no-log` rule as chat: the diagnostics journal
+  // keeps only a metadata shell for image requests too.
+  const noLog = resolveNoLogEnabled(policy.apiKeyInfo, request.headers);
+  const correlationId =
+    resolveIncomingCorrelationId(request.headers.get("x-correlation-id")) ?? generateRequestId();
   // GHSA-3w2r: credential selection (direct, account fallback and per combo
   // target) stays inside the key's connection scope, the same scope chat applies.
   const scope = await resolveKeyConnectionScope(policy.apiKeyInfo);
@@ -219,6 +226,8 @@ async function postHandler(request, _context) {
             allowedConnections,
             isTargetAllowed: createComboTargetKeyGate(policy, body.model as string),
           },
+          noLog,
+          correlationId,
         },
         startTime,
         log
@@ -505,6 +514,8 @@ async function postHandler(request, _context) {
     requestedModel,
     credentials,
     allowedConnections,
+    noLog,
+    correlationId,
     execute: async (attemptCredentials) => {
       if (
         provider === "rosebud" &&
@@ -540,6 +551,8 @@ async function postHandler(request, _context) {
               signal: request.signal,
               // #16260 — IMAGE_GENERATION_LONG_JOBS (default off): null keeps the default path.
               longJobs: getImageLongJobOptions(),
+              noLog,
+              correlationId,
               // Providers that refresh OAuth credentials mid-request persist them like chat does.
               onCredentialsRefreshed: attemptCredentials?.connectionId
                 ? async (next: Record<string, unknown>) => {

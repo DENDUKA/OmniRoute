@@ -93,6 +93,12 @@ import {
 } from "../services/antigravityClientProfile.ts";
 import { createAntigravityCliFetch } from "../utils/antigravityGoFetch.ts";
 import {
+  ensureAntigravityDiagnosticFetch,
+  runWithAntigravityDiagnosticContext,
+  runWithAntigravityRefreshContext,
+  runWithAntigravitySendMeta,
+} from "../utils/antigravityHttpDiagnostics.ts";
+import {
   buildAntigravityEnvelopeIdentity,
   getAntigravityEnvelopeUserAgent,
 } from "../services/antigravityIdentity.ts";
@@ -835,13 +841,22 @@ async function discoverProjectAfterRefresh(
   if (projectId === ANTIGRAVITY_REQUIRES_MANUAL_PROJECT) projectId = "";
   if (projectId || !newAccessToken) return projectId;
   try {
-    const discovered = await ensureAntigravityProjectAssigned(
-      newAccessToken,
-      cliFetch,
-      clientProfile,
-      AbortSignal.timeout(8_000),
-      undefined,
-      storedAuthMethod(credentials)
+    const discovered = await runWithAntigravityDiagnosticContext(
+      {
+        operation: "load_code_assist",
+        provider: "antigravity",
+        connectionId: credentials.connectionId ?? null,
+        background: true,
+      },
+      () =>
+        ensureAntigravityProjectAssigned(
+          newAccessToken,
+          cliFetch,
+          clientProfile,
+          AbortSignal.timeout(8_000),
+          undefined,
+          storedAuthMethod(credentials)
+        )
     );
     if (discovered && discovered !== ANTIGRAVITY_REQUIRES_MANUAL_PROJECT) {
       projectId = discovered;
@@ -957,13 +972,28 @@ export class AntigravityExecutor extends BaseExecutor {
     let requiresManualProject = false;
     if (!projectId && credentials?.accessToken) {
       const clientProfile = getAntigravityClientProfile(credentials);
-      const discovered = await ensureAntigravityProjectAssigned(
-        credentials.accessToken,
-        createAntigravityCliFetch(clientProfile, { provider: this.provider }),
-        clientProfile,
-        signal,
-        undefined,
-        storedAuthMethod(credentials)
+      const accessToken = credentials.accessToken;
+      const discovered = await runWithAntigravityDiagnosticContext(
+        {
+          operation: "load_code_assist",
+          provider: this.provider,
+          connectionId: credentials.connectionId ?? null,
+          model,
+          background: true,
+        },
+        () =>
+          ensureAntigravityProjectAssigned(
+            accessToken,
+            createAntigravityCliFetch(clientProfile, {
+              provider: this.provider,
+              connectionId: credentials.connectionId ?? null,
+              model,
+            }),
+            clientProfile,
+            signal,
+            undefined,
+            storedAuthMethod(credentials)
+          )
       );
       if (discovered && discovered !== ANTIGRAVITY_REQUIRES_MANUAL_PROJECT) {
         projectId = discovered;
@@ -1217,74 +1247,92 @@ export class AntigravityExecutor extends BaseExecutor {
     log?: ExecutorLog | null
   ): Promise<AntigravityCredentials | null> {
     if (!credentials.refreshToken) return null;
+    const refreshToken = credentials.refreshToken;
 
-    try {
-      const bodyParams: Record<string, string> = {
-        grant_type: "refresh_token",
-        refresh_token: credentials.refreshToken,
-      };
-      // Only include non-empty client_id/client_secret — Google OAuth rejects
-      // empty params which raw URLSearchParams produces (buildFormParams semantics).
-      if (this.config.clientId) bodyParams.client_id = this.config.clientId;
-      if (this.config.clientSecret) bodyParams.client_secret = this.config.clientSecret;
-
-      const clientProfile = getAntigravityClientProfile(credentials);
-      const cliFetch = createAntigravityCliFetch(clientProfile, { provider: this.provider });
-      const response = await cliFetch(OAUTH_ENDPOINTS.google.token, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded",
-          Accept: "application/json",
-          "User-Agent": getAntigravityCredentialsOAuthUserAgent(credentials),
-        },
-        body: new URLSearchParams(bodyParams),
-      });
-
-      if (!response.ok) {
-        // Detect unrecoverable token (invalid_grant = revoked / expired refresh token)
+    return runWithAntigravityRefreshContext(
+      {
+        operation: "oauth_refresh",
+        provider: this.provider,
+        connectionId: credentials.connectionId ?? null,
+      },
+      async () => {
         try {
-          const errorBody = (await response.json()) as Record<string, unknown>;
-          if (errorBody.error === "invalid_grant") {
-            log?.error?.("TOKEN", "Antigravity refresh token revoked. Re-authentication required.");
-            return { error: "unrecoverable_refresh_error" } as unknown as AntigravityCredentials;
+          const bodyParams: Record<string, string> = {
+            grant_type: "refresh_token",
+            refresh_token: refreshToken,
+          };
+          // Only include non-empty client_id/client_secret — Google OAuth rejects
+          // empty params which raw URLSearchParams produces (buildFormParams semantics).
+          if (this.config.clientId) bodyParams.client_id = this.config.clientId;
+          if (this.config.clientSecret) bodyParams.client_secret = this.config.clientSecret;
+
+          const clientProfile = getAntigravityClientProfile(credentials);
+          const cliFetch = createAntigravityCliFetch(clientProfile, {
+            provider: this.provider,
+            connectionId: credentials.connectionId ?? null,
+          });
+          const response = await cliFetch(OAUTH_ENDPOINTS.google.token, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/x-www-form-urlencoded",
+              Accept: "application/json",
+              "User-Agent": getAntigravityCredentialsOAuthUserAgent(credentials),
+            },
+            body: new URLSearchParams(bodyParams),
+          });
+
+          if (!response.ok) {
+            // Detect unrecoverable token (invalid_grant = revoked / expired refresh token)
+            try {
+              const errorBody = (await response.json()) as Record<string, unknown>;
+              if (errorBody.error === "invalid_grant") {
+                log?.error?.(
+                  "TOKEN",
+                  "Antigravity refresh token revoked. Re-authentication required."
+                );
+                return {
+                  error: "unrecoverable_refresh_error",
+                } as unknown as AntigravityCredentials;
+              }
+            } catch {
+              // not JSON — fall through
+            }
+            return null;
           }
-        } catch {
-          // not JSON — fall through
+
+          const tokens = (await response.json()) as Record<string, unknown>;
+          log?.info?.("TOKEN", "Antigravity refreshed");
+
+          const newAccessToken =
+            typeof tokens.access_token === "string" ? tokens.access_token : undefined;
+
+          const projectId = await discoverProjectAfterRefresh(
+            credentials,
+            newAccessToken,
+            cliFetch,
+            clientProfile,
+            log
+          );
+
+          return {
+            accessToken: newAccessToken,
+            refreshToken:
+              typeof tokens.refresh_token === "string" && tokens.refresh_token
+                ? tokens.refresh_token
+                : refreshToken,
+            expiresIn: typeof tokens.expires_in === "number" ? tokens.expires_in : undefined,
+            projectId,
+            // Preserve providerSpecificData so a projectId stored there survives the refresh
+            // (the onCredentialsRefreshed DB write) instead of being dropped → 422 (#2480).
+            providerSpecificData: credentials.providerSpecificData,
+          };
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          log?.error?.("TOKEN", `Antigravity refresh error: ${message}`);
+          return null;
         }
-        return null;
       }
-
-      const tokens = (await response.json()) as Record<string, unknown>;
-      log?.info?.("TOKEN", "Antigravity refreshed");
-
-      const newAccessToken =
-        typeof tokens.access_token === "string" ? tokens.access_token : undefined;
-
-      const projectId = await discoverProjectAfterRefresh(
-        credentials,
-        newAccessToken,
-        cliFetch,
-        clientProfile,
-        log
-      );
-
-      return {
-        accessToken: newAccessToken,
-        refreshToken:
-          typeof tokens.refresh_token === "string" && tokens.refresh_token
-            ? tokens.refresh_token
-            : credentials.refreshToken,
-        expiresIn: typeof tokens.expires_in === "number" ? tokens.expires_in : undefined,
-        projectId,
-        // Preserve providerSpecificData so a projectId stored there survives the refresh
-        // (the onCredentialsRefreshed DB write) instead of being dropped → 422 (#2480).
-        providerSpecificData: credentials.providerSpecificData,
-      };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      log?.error?.("TOKEN", `Antigravity refresh error: ${message}`);
-      return null;
-    }
+    );
   }
 
   generateSessionId(): string {
@@ -1545,7 +1593,23 @@ export class AntigravityExecutor extends BaseExecutor {
       };
     }
     const physicalSendCounter: AntigravityPhysicalSendCounter = { value: 0 };
-    await resolveAntigravityClientVersion(getAntigravityClientProfile(input.credentials));
+    await runWithAntigravityDiagnosticContext(
+      {
+        operation: "version_feed",
+        provider: this.provider,
+        connectionId: input.credentials?.connectionId ?? null,
+        background: true,
+      },
+      () =>
+        resolveAntigravityClientVersion(
+          getAntigravityClientProfile(input.credentials),
+          ensureAntigravityDiagnosticFetch(fetch, {
+            transport: "node_fetch",
+            provider: this.provider,
+            connectionId: input.credentials?.connectionId ?? null,
+          })
+        )
+    );
 
     // Look up the chain by the NORMALLY-resolved upstream id (honours MITM/static aliases).
     // If a MITM alias remapped the id away from a known Pro tier, no chain applies → fast path.
@@ -1557,9 +1621,26 @@ export class AntigravityExecutor extends BaseExecutor {
     );
     const chain = resolveAntigravityFallbackChain(input, resolvedUpstreamId);
 
+    const runWithExecuteDiagnostics = <T>(
+      targetModel: string,
+      fn: () => Promise<T>
+    ): Promise<T> =>
+      runWithAntigravityDiagnosticContext(
+        {
+          operation: "generate",
+          provider: this.provider,
+          connectionId: input.credentials?.connectionId ?? null,
+          model: targetModel,
+          background: true,
+        },
+        fn
+      );
+
     if (chain.length <= 1) {
       // No fallback chain (flash, claude, plain pro, unknown) → single attempt, unchanged.
-      return this.executeOnce(input, undefined, physicalSendCounter);
+      return runWithExecuteDiagnostics(resolvedUpstreamId, () =>
+        this.executeOnce(input, undefined, physicalSendCounter)
+      );
     }
 
     let firstResult: Awaited<ReturnType<AntigravityExecutor["executeOnce"]>> | null = null;
@@ -1567,7 +1648,10 @@ export class AntigravityExecutor extends BaseExecutor {
       const candidate = chain[i];
       let result: Awaited<ReturnType<AntigravityExecutor["executeOnce"]>>;
       try {
-        result = await this.executeOnce(input, candidate, physicalSendCounter);
+        result = await runWithAntigravitySendMeta(
+          { retryReason: i > 0 ? "pro_model_fallback" : undefined, model: candidate },
+          () => runWithExecuteDiagnostics(candidate, () => this.executeOnce(input, candidate, physicalSendCounter))
+        );
       } catch (error) {
         if (isAntigravityPreResponseTimeout(error)) throw error;
         const outcome = handleAntigravityFallbackChainError(
@@ -1636,7 +1720,23 @@ export class AntigravityExecutor extends BaseExecutor {
     modelIdOverride?: string,
     physicalSendCounter: AntigravityPhysicalSendCounter = { value: 0 }
   ) {
-    await resolveAntigravityClientVersion(getAntigravityClientProfile(credentials));
+    await runWithAntigravityDiagnosticContext(
+      {
+        operation: "version_feed",
+        provider: this.provider,
+        connectionId: credentials.connectionId ?? null,
+        background: true,
+      },
+      () =>
+        resolveAntigravityClientVersion(
+          getAntigravityClientProfile(credentials),
+          ensureAntigravityDiagnosticFetch(fetch, {
+            transport: "node_fetch",
+            provider: this.provider,
+            connectionId: credentials.connectionId ?? null,
+          })
+        )
+    );
     const fallbackCount = quotaAutoPing ? 1 : this.getFallbackCount();
     const l = toSafeAntigravityLog(log);
     let lastError = null;
@@ -1805,21 +1905,36 @@ export class AntigravityExecutor extends BaseExecutor {
       quotaAutoPing,
     } = ctx;
 
-    const { response, finalHeaders } = await sendAntigravityRequest(
-      this.provider,
-      url,
-      model,
-      headers,
-      transformedBody,
-      credentials,
-      stream,
-      signal,
-      log,
-      retryAttemptsByUrl[urlIndex],
-      physicalSendCounter,
-      correlationId,
-      quotaAutoPing,
-      requestedEffort
+    const sameUrlAttempts = retryAttemptsByUrl[urlIndex] ?? 0;
+    const retryReason =
+      urlIndex > 0 ? "endpoint_fallback" : sameUrlAttempts > 0 ? "same_url_retry" : undefined;
+    const { response, finalHeaders } = await runWithAntigravityDiagnosticContext(
+      {
+        operation: "generate",
+        provider: this.provider,
+        connectionId: credentials.connectionId ?? null,
+        model,
+        background: true,
+      },
+      () =>
+        runWithAntigravitySendMeta({ retryReason, model }, () =>
+          sendAntigravityRequest(
+            this.provider,
+            url,
+            model,
+            headers,
+            transformedBody,
+            credentials,
+            stream,
+            signal,
+            log,
+            retryAttemptsByUrl[urlIndex],
+            physicalSendCounter,
+            correlationId,
+            quotaAutoPing,
+            requestedEffort
+          )
+        )
     );
 
     if (quotaAutoPing) return this.finishAntigravityAttempt(ctx, response, finalHeaders);

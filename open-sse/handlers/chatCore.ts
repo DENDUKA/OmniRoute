@@ -174,6 +174,7 @@ import { wasRefreshTokenRotated } from "../services/refreshSerializer.ts";
 import { raceClientAbort, throwIfClientAborted } from "../utils/clientAbort.ts";
 import { createRequestLogger } from "../utils/requestLogger.ts";
 import { createPreparedRequestLogger } from "../utils/providerRequestLogging.ts";
+import { runWithAntigravityRequestContext } from "../utils/antigravityHttpDiagnostics.ts";
 import { summarizeToolSources } from "../utils/toolSources.ts";
 import { applyClaudeEffortVariant } from "./chatCore/claudeEffortVariant.ts";
 import { applyKimiCodingEffortVariant } from "./chatCore/kimiCodingEffortVariant.ts";
@@ -1541,7 +1542,20 @@ async function handleChatCoreInner({
     videoTranscriptSensitive: videoBridgeObserved,
     upstreamOnly: upstreamOnlyBody,
   };
-  const providerRequestCapture = createPreparedRequestLogger(reqLogger, pendingScope);
+  const providerRequestCapture = createPreparedRequestLogger(
+    reqLogger,
+    pendingScope,
+    noLogEnabled,
+    {
+      logicalId: String(correlationId || traceId),
+      operation: "generate",
+      provider,
+      connectionId: getCurrentConnectionId() || pendingConnId || null,
+      model,
+      background: false,
+      noLog: Boolean(noLogEnabled),
+    }
+  );
   drainUnpersistedHttpAttempts = drainUpstreamHttpAttempts.bind(null, {
     httpAttempts: providerRequestCapture.httpAttempts,
     correlationId,
@@ -3558,17 +3572,28 @@ async function handleChatCoreInner({
     const refreshSignal = clientRawRequest?.signal?.aborted
       ? clientRawRequest.signal
       : streamController.signal;
-    const newCredentials = await runReactiveRefresh({
-      executor,
-      credentials: targetCredentials,
-      persist: persistFn,
-      connectionId: casConnectionId,
-      attemptedRefreshToken,
-      log,
-      provider,
-      breaker: resilienceSettings.tokenRefreshBreaker,
-      signal: refreshSignal,
-    });
+    const newCredentials = await runWithAntigravityRequestContext(
+      {
+        logicalId: String(correlationId || traceId),
+        operation: "oauth_refresh",
+        provider,
+        connectionId: casConnectionId || null,
+        model: effectiveModel,
+        noLog: Boolean(noLogEnabled),
+      },
+      () =>
+        runReactiveRefresh({
+          executor,
+          credentials: targetCredentials,
+          persist: persistFn,
+          connectionId: casConnectionId,
+          attemptedRefreshToken,
+          log,
+          provider,
+          breaker: resilienceSettings.tokenRefreshBreaker,
+          signal: refreshSignal,
+        })
+    );
 
     if (newCredentials?.accessToken || newCredentials?.copilotToken) {
       throwIfClientAborted(refreshSignal);
@@ -4139,6 +4164,7 @@ async function handleChatCoreInner({
   if (stream) {
     const streamingOutcome = await runStreamingResponse({
       finalizePendingRow,
+      noLogEnabled,
       cachePrincipalId,
       reportSignatureFailure,
       apiKeyInfo,

@@ -24,6 +24,13 @@ import { meterTrafficSend } from "./proxyTrafficTransport.ts";
 import { sanitizeTransportError } from "./proxyTransportError.ts";
 import { isRegisteredFeatureFlagEnabled } from "./registeredFeatureFlag.ts";
 import { withUpstreamStatusCapture } from "./upstreamStatusCapture.ts";
+import {
+  ensureAntigravityDiagnosticFetch,
+  isAntigravityDiagnosticsEnabledForSend,
+  isAntigravityInstrumentedFetch,
+  markAntigravityInstrumentedFetch,
+  sendWithAntigravityDiagnostics,
+} from "./antigravityHttpDiagnostics.ts";
 
 export { ANTIGRAVITY_GO_TLS_FLAG };
 
@@ -40,6 +47,9 @@ export interface AntigravityGoFetchOptions {
   provider?: string | null;
   fallbackFetch?: AntigravityFetchLike;
   bridgeOverride?: AntigravityGoBridgeLike | null;
+  /** Diagnostic attribution supplied when the caller knows the physical send target. */
+  connectionId?: string | null;
+  model?: string | null;
 }
 
 type AntigravityRequestInit = FetchWithDispatcherOptions & {
@@ -296,6 +306,24 @@ function requireSafeBridgeReplay(
  * HTTP/1.1 sidecar when `ANTIGRAVITY_GO_TLS_TRANSPORT_ENABLED` is enabled and all
  * safety/routing preconditions hold. Gracefully falls back to `fallbackFetch`.
  */
+function sendFallbackThroughDiagnostics(
+  fallbackFetch: AntigravityFetchLike,
+  input: RequestInfo | URL,
+  options: RequestInit,
+  antigravityOptions: AntigravityGoFetchOptions,
+  retryReason?: string | null
+): Promise<Response> {
+  if (isAntigravityInstrumentedFetch(fallbackFetch)) return fallbackFetch(input, options);
+  return sendWithAntigravityDiagnostics(fallbackFetch, input, options, {
+    transport: "node_fetch",
+    observationPoint: "application_before_transport",
+    provider: antigravityOptions.provider ?? "antigravity",
+    connectionId: antigravityOptions.connectionId ?? null,
+    model: antigravityOptions.model ?? null,
+    retryReason: retryReason ?? null,
+  });
+}
+
 export async function antigravityGoFetch(
   input: RequestInfo | URL,
   options: RequestInit = {},
@@ -303,34 +331,60 @@ export async function antigravityGoFetch(
 ): Promise<Response> {
   const { clientProfile, provider, bridgeOverride } = antigravityOptions;
   const fallbackFetch = antigravityOptions.fallbackFetch ?? fetch;
-  if ((clientProfile ?? "cli") !== "cli") return fallbackFetch(input, options);
+  if ((clientProfile ?? "cli") !== "cli") {
+    return sendFallbackThroughDiagnostics(fallbackFetch, input, options, antigravityOptions);
+  }
   if (provider && !ANTIGRAVITY_PROVIDERS.has(provider.toLowerCase())) {
     return fallbackFetch(input, options);
   }
   if (!isAntigravityGoTlsEnabled() || (!bridgeOverride && !hasAntigravityGoBridge())) {
-    return fallbackFetch(input, options);
+    return sendFallbackThroughDiagnostics(fallbackFetch, input, options, antigravityOptions);
   }
 
   const reqOptions = options as AntigravityRequestInit;
   const request = await prepareBridgeRequest(input, reqOptions);
-  if (!request) return fallbackFetch(input, options);
+  if (!request) {
+    return sendFallbackThroughDiagnostics(fallbackFetch, input, options, antigravityOptions);
+  }
 
   const { body, meta, trafficProxy } = request;
   const signal = getEffectiveSignal(input, options);
   const meteredWithStatusCapture = withUpstreamStatusCapture(
     () =>
       meterTrafficSend(trafficProxy, input, reqOptions, async () => {
-        const response = bridgeOverride
-          ? await bridgeOverride.send(meta, body, signal)
-          : await sendViaAntigravityGoBridge(meta, body, signal);
-        if (!response) {
-          throw new AntigravityGoBridgeError("Antigravity Go TLS sidecar unavailable", {
-            code: "ERR_BRIDGE_UNAVAILABLE",
-            isPreSend: true,
-            isBridgeUnavailable: true,
-          });
-        }
-        return response;
+        const sendBridge = async () => {
+          const response = bridgeOverride
+            ? await bridgeOverride.send(meta, body, signal)
+            : await sendViaAntigravityGoBridge(meta, body, signal);
+          if (!response) {
+            throw new AntigravityGoBridgeError("Antigravity Go TLS sidecar unavailable", {
+              code: "ERR_BRIDGE_UNAVAILABLE",
+              isPreSend: true,
+              isBridgeUnavailable: true,
+            });
+          }
+          return response;
+        };
+        return sendWithAntigravityDiagnostics(
+          async () => sendBridge(),
+          meta.url,
+          { method: meta.method },
+          {
+            transport: "antigravity_go_tls",
+            observationPoint: "transport_bridge_request",
+            provider: antigravityOptions.provider ?? "antigravity",
+            connectionId: antigravityOptions.connectionId ?? null,
+            model: antigravityOptions.model ?? null,
+            signal,
+            preparedRequest: {
+              url: meta.url,
+              method: meta.method,
+              headers: meta.headers,
+              body: body ?? null,
+              signal,
+            },
+          }
+        );
       }),
     () => getAppliedProxyContext().getStore()
   );
@@ -339,7 +393,13 @@ export async function antigravityGoFetch(
     return await meteredWithStatusCapture();
   } catch (error) {
     requireSafeBridgeReplay(error, input, reqOptions, signal);
-    return fallbackFetch(input, options);
+    return sendFallbackThroughDiagnostics(
+      fallbackFetch,
+      input,
+      options,
+      antigravityOptions,
+      "transport_fallback"
+    );
   }
 }
 
@@ -352,11 +412,22 @@ export function createAntigravityCliFetch(
   options: Omit<AntigravityGoFetchOptions, "clientProfile"> = {}
 ): AntigravityFetchLike {
   if (clientProfile !== "cli") {
-    return options.fallbackFetch ?? fetch;
+    const fallback = options.fallbackFetch ?? fetch;
+    if (!isAntigravityDiagnosticsEnabledForSend() || isAntigravityInstrumentedFetch(fallback)) {
+      return fallback;
+    }
+    return ensureAntigravityDiagnosticFetch(fallback, {
+      transport: "node_fetch",
+      observationPoint: "application_before_transport",
+      provider: options.provider ?? "antigravity",
+      connectionId: options.connectionId ?? null,
+      model: options.model ?? null,
+    });
   }
-  return (input, init) =>
+  const wrapped: AntigravityFetchLike = (input, init) =>
     antigravityGoFetch(input, init, {
       ...options,
       clientProfile: "cli",
     });
+  return markAntigravityInstrumentedFetch(wrapped);
 }

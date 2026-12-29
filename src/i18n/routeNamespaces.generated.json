@@ -1039,6 +1039,7 @@
     "logs": [
       "agentSkills",
       "analytics",
+      "antigravityHttpDiagnostics",
       "breadcrumbs",
       "cache",
       "cloudSyncStatus",

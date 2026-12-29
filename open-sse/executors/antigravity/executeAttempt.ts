@@ -36,6 +36,10 @@ import {
   type AntigravityClientProfile,
 } from "../../services/antigravityClientProfile.ts";
 import { createAntigravityCliFetch } from "../../utils/antigravityGoFetch.ts";
+import {
+  runWithAntigravityDiagnosticContext,
+  runWithAntigravitySendMeta,
+} from "../../utils/antigravityHttpDiagnostics.ts";
 import * as prl from "../../utils/providerRequestLogging.ts";
 import { withAntigravityTiming, timeAntigravityFetch } from "../../services/antigravityTiming.ts";
 import * as timingLog from "@/sse/utils/logger";
@@ -213,7 +217,11 @@ export async function fetchAntigravityWithReadinessTimeout(
   timing?: PhysicalSendTiming,
   clientProfile?: AntigravityClientProfile | null
 ): Promise<Response> {
-  const fetcher = createAntigravityCliFetch(clientProfile, { provider: metadata?.provider });
+  const fetcher = createAntigravityCliFetch(clientProfile, {
+    provider: metadata?.provider,
+    connectionId: metadata?.connectionId ?? null,
+    model: metadata?.model ?? null,
+  });
   const boundedTimeoutMs = Math.max(0, Math.floor(timeoutMs));
   if (boundedTimeoutMs <= 0) {
     return observeTimedAntigravitySend(
@@ -530,23 +538,27 @@ export async function sendAntigravityRequest(
             `[Antigravity] PhysicalSend - RequestId: ${correlationId ?? "none"}, URL: ${url}, Model: ${refreshedModel}, PhysicalSend: ${syncRetryPhysicalSendOrdinal}, RetryAttempt: ${retryAttempt}, Cause: reactive-sync-404`
           );
           // Same replayable fixed-body upload as the first send (no one-shot stream).
-          response = await fetchAntigravityWithReadinessTimeout(
-            url,
-            {
-              method: "POST",
-              headers: retryHeaders,
-              body: reSerialized.bodyString,
-              signal,
-            },
-            FETCH_TIMEOUT_MS,
-            {
-              provider,
-              model: refreshedModel,
-              connectionId: credentials.connectionId ?? null,
-              endpoint: "antigravity_generate",
-            },
-            { correlationId, ordinal: syncRetryPhysicalSendOrdinal },
-            retryClientProfile
+          response = await runWithAntigravitySendMeta(
+            { retryReason: "reactive_sync_404", model: refreshedModel },
+            () =>
+              fetchAntigravityWithReadinessTimeout(
+                url,
+                {
+                  method: "POST",
+                  headers: retryHeaders,
+                  body: reSerialized.bodyString,
+                  signal,
+                },
+                FETCH_TIMEOUT_MS,
+                {
+                  provider,
+                  model: refreshedModel,
+                  connectionId: credentials.connectionId ?? null,
+                  endpoint: "antigravity_generate",
+                },
+                { correlationId, ordinal: syncRetryPhysicalSendOrdinal },
+                retryClientProfile
+              )
           );
           finalHeaders = retryHeaders;
         }
@@ -634,23 +646,35 @@ export async function tryCreditsRetry(
       "TELEMETRY",
       `[Antigravity] PhysicalSend - RequestId: ${correlationId ?? "none"}, URL: ${url}, PhysicalSend: ${creditsPhysicalSendOrdinal}, Cause: google-one-ai-credits-retry`
     );
-    const creditsResp = await fetchAntigravityWithReadinessTimeout(
-      url,
+    const creditsResp = await runWithAntigravityDiagnosticContext(
       {
-        method: "POST",
-        headers: finalCreditsHeaders,
-        body: serializedCreditsRequest.bodyString,
-        signal,
-      },
-      FETCH_TIMEOUT_MS,
-      {
+        operation: "generate",
         provider,
-        model: getRequestTargetModel(creditsBody),
         connectionId: credentials.connectionId ?? null,
-        endpoint: "antigravity_generate",
+        model: getRequestTargetModel(creditsBody),
+        background: true,
       },
-      { correlationId, ordinal: creditsPhysicalSendOrdinal },
-      clientProfile
+      () =>
+        runWithAntigravitySendMeta({ retryReason: "credits_429_retry" }, () =>
+          fetchAntigravityWithReadinessTimeout(
+            url,
+            {
+              method: "POST",
+              headers: finalCreditsHeaders,
+              body: serializedCreditsRequest.bodyString,
+              signal,
+            },
+            FETCH_TIMEOUT_MS,
+            {
+              provider,
+              model: getRequestTargetModel(creditsBody),
+              connectionId: credentials.connectionId ?? null,
+              endpoint: "antigravity_generate",
+            },
+            { correlationId, ordinal: creditsPhysicalSendOrdinal },
+            clientProfile
+          )
+        )
     );
     if (creditsResp.ok || creditsResp.status !== HTTP_STATUS.RATE_LIMITED) {
       log.info("AG_CREDITS", `Credits retry succeeded: ${creditsResp.status}`);

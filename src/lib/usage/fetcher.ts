@@ -26,6 +26,7 @@ import {
   getAntigravitySessionId,
 } from "@omniroute/open-sse/services/antigravityIdentity.ts";
 import { createAntigravityCliFetch } from "@omniroute/open-sse/utils/antigravityGoFetch.ts";
+import { runWithAntigravityDiagnosticContext } from "@omniroute/open-sse/utils/antigravityHttpDiagnostics.ts";
 
 /**
  * Get usage data for a provider connection
@@ -154,74 +155,89 @@ async function probeAntigravityCreditBalance(
   try {
     if (!projectId) return null; // Can't call streamGenerateContent without a projectId
 
-    const baseUrl = ANTIGRAVITY_RUNTIME_BASE_URLS[0];
-    const url = `${baseUrl}/v1internal:streamGenerateContent?alt=sse`;
-
-    const body = {
-      project: projectId,
-      model: "gemini-2-flash",
-      userAgent: "antigravity",
-      requestType: "agent",
-      requestId: generateAntigravityRequestId(),
-      enabledCreditTypes: ["GOOGLE_ONE_AI"],
-      request: {
+    return await runWithAntigravityDiagnosticContext(
+      {
+        operation: "credits_check",
+        provider: "antigravity",
+        connectionId: accountId !== "unknown" ? accountId : null,
         model: "gemini-2-flash",
-        contents: [{ role: "user", parts: [{ text: "hi" }] }],
-        generationConfig: { maxOutputTokens: 1 },
-        sessionId: getAntigravitySessionId({ connectionId: accountId, projectId }),
+        background: true,
       },
-    };
+      async () => {
+        const baseUrl = ANTIGRAVITY_RUNTIME_BASE_URLS[0];
+        const url = `${baseUrl}/v1internal:streamGenerateContent?alt=sse`;
 
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${accessToken}`,
-    };
-    const clientProfile = applyAntigravityClientProfileHeaders(headers, {
-      connectionId: accountId,
-      projectId,
-      providerSpecificData,
-    });
-    const cliFetch = createAntigravityCliFetch(clientProfile, { provider: "antigravity" });
+        const body = {
+          project: projectId,
+          model: "gemini-2-flash",
+          userAgent: "antigravity",
+          requestType: "agent",
+          requestId: generateAntigravityRequestId(),
+          enabledCreditTypes: ["GOOGLE_ONE_AI"],
+          request: {
+            model: "gemini-2-flash",
+            contents: [{ role: "user", parts: [{ text: "hi" }] }],
+            generationConfig: { maxOutputTokens: 1 },
+            sessionId: getAntigravitySessionId({ connectionId: accountId, projectId }),
+          },
+        };
 
-    const res = await cliFetch(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(10_000),
-    });
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        };
+        const clientProfile = applyAntigravityClientProfileHeaders(headers, {
+          connectionId: accountId,
+          projectId,
+          providerSpecificData,
+        });
+        const cliFetch = createAntigravityCliFetch(clientProfile, {
+          provider: "antigravity",
+          connectionId: accountId !== "unknown" ? accountId : null,
+          model: "gemini-2-flash",
+        });
 
-    if (!res.ok) return null;
+        const res = await cliFetch(url, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(10_000),
+        });
 
-    // Read the full SSE response and scan for remainingCredits
-    const rawSSE = await res.text();
-    const lines = rawSSE.split("\n");
+        if (!res.ok) return null;
 
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith("data:")) continue;
-      const payload = trimmed.slice(5).trim();
-      if (payload === "[DONE]") break;
-      try {
-        const parsed = JSON.parse(payload);
-        if (Array.isArray(parsed?.remainingCredits)) {
-          const googleCredit = parsed.remainingCredits.find(
-            (c: { creditType?: string }) => c?.creditType === "GOOGLE_ONE_AI"
-          );
-          if (googleCredit) {
-            const balance = parseInt(googleCredit.creditAmount, 10);
-            if (!isNaN(balance)) {
-              // Cache the balance for future reads (also persists to DB)
-              updateAntigravityRemainingCredits(accountId, balance);
-              return balance;
+        // Read the full SSE response and scan for remainingCredits
+        const rawSSE = await res.text();
+        const lines = rawSSE.split("\n");
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith("data:")) continue;
+          const payload = trimmed.slice(5).trim();
+          if (payload === "[DONE]") break;
+          try {
+            const parsed = JSON.parse(payload);
+            if (Array.isArray(parsed?.remainingCredits)) {
+              const googleCredit = parsed.remainingCredits.find(
+                (c: { creditType?: string }) => c?.creditType === "GOOGLE_ONE_AI"
+              );
+              if (googleCredit) {
+                const balance = parseInt(googleCredit.creditAmount, 10);
+                if (!isNaN(balance)) {
+                  // Cache the balance for future reads (also persists to DB)
+                  updateAntigravityRemainingCredits(accountId, balance);
+                  return balance;
+                }
+              }
             }
+          } catch {
+            // Skip malformed SSE lines
           }
         }
-      } catch {
-        // Skip malformed SSE lines
-      }
-    }
 
-    return null;
+        return null;
+      }
+    );
   } catch {
     // Probe is best-effort — don't let it break the usage fetch
     return null;
@@ -266,27 +282,40 @@ async function getAntigravityUsage(
     let res: Response | null = null;
     let lastError: Error | null = null;
 
-    const cliFetch = createAntigravityCliFetch(clientProfile, { provider: "antigravity" });
-    for (const endpoint of getAntigravityFetchAvailableModelsUrls()) {
-      try {
-        res = await cliFetch(endpoint, {
-          method: "POST",
-          headers: getAntigravityContentHeaders(
-            clientProfile,
-            accessToken,
-            providerSpecificData.authMethod
-          ),
-          body: JSON.stringify({}),
-          signal: AbortSignal.timeout(15_000),
-        });
+    const cliFetch = createAntigravityCliFetch(clientProfile, {
+      provider: "antigravity",
+      connectionId: connectionId ?? null,
+    });
+    await runWithAntigravityDiagnosticContext(
+      {
+        operation: "fetch_available_models",
+        provider: "antigravity",
+        connectionId: connectionId ?? null,
+        background: true,
+      },
+      async () => {
+        for (const endpoint of getAntigravityFetchAvailableModelsUrls()) {
+          try {
+            res = await cliFetch(endpoint, {
+              method: "POST",
+              headers: getAntigravityContentHeaders(
+                clientProfile,
+                accessToken,
+                providerSpecificData.authMethod
+              ),
+              body: JSON.stringify({}),
+              signal: AbortSignal.timeout(15_000),
+            });
 
-        if (res.ok || res.status === 401 || res.status === 403) {
-          break;
+            if (res.ok || res.status === 401 || res.status === 403) {
+              break;
+            }
+          } catch (error) {
+            lastError = error as Error;
+          }
         }
-      } catch (error) {
-        lastError = error as Error;
       }
-    }
+    );
 
     if (!res) {
       throw lastError || new Error("Antigravity API unavailable");

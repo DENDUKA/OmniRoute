@@ -16,6 +16,12 @@ import {
   createAntigravityCliFetch,
   type AntigravityFetchLike,
 } from "@omniroute/open-sse/utils/antigravityGoFetch.ts";
+import {
+  ensureAntigravityDiagnosticFetch,
+  runWithAntigravityBackgroundContext,
+  runWithAntigravityDiagnosticContext,
+  runWithAntigravitySendMeta,
+} from "@omniroute/open-sse/utils/antigravityHttpDiagnostics.ts";
 
 const POSTEXCHANGE_TIMEOUT_MS = 8_000;
 
@@ -75,9 +81,17 @@ async function fetchFirstOk(
 ) {
   let lastError: unknown = null;
   const signal = timeoutMs ? AbortSignal.timeout(timeoutMs) : init.signal;
-  for (const endpoint of endpoints) {
+  const fetcher = ensureAntigravityDiagnosticFetch(fetchImpl, {
+    transport: "node_fetch",
+    provider: "antigravity",
+  });
+  for (let index = 0; index < endpoints.length; index++) {
+    const endpoint = endpoints[index];
     try {
-      const response = await fetchImpl(endpoint, { ...init, signal });
+      const response = await runWithAntigravitySendMeta(
+        { retryReason: index > 0 ? "endpoint_fallback" : undefined },
+        () => fetcher(endpoint, { ...init, signal })
+      );
       if (response.ok) return response;
       lastError = new Error(`${response.status} ${await response.text()}`);
     } catch (error) {
@@ -135,15 +149,19 @@ async function exchangeAntigravityToken(
   if (codeVerifier) bodyParams.code_verifier = codeVerifier;
 
   const cliFetch = createAntigravityCliFetch(clientProfile, { provider: "antigravity" });
-  const response = await cliFetch(config.tokenUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      Accept: "application/json",
-      "User-Agent": getAntigravityOAuthUserAgent(clientProfile),
-    },
-    body: new URLSearchParams(bodyParams),
-  });
+  const response = await runWithAntigravityDiagnosticContext(
+    { operation: "oauth_token_exchange", provider: "antigravity", background: true },
+    () =>
+      cliFetch(config.tokenUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          Accept: "application/json",
+          "User-Agent": getAntigravityOAuthUserAgent(clientProfile),
+        },
+        body: new URLSearchParams(bodyParams),
+      })
+  );
   if (!response.ok) {
     throw new Error(`Token exchange failed: ${await response.text()}`);
   }
@@ -172,11 +190,15 @@ async function onboardAntigravityUser(
   const JITTER_MS = 4000;
   for (let i = 0; i < MAX_ONBOARD_RETRIES; i++) {
     try {
-      const response = await fetchFirstOk(
-        config.onboardUserEndpoints,
-        { method: "POST", headers, body: JSON.stringify({ tier_id: tierId, metadata }) },
-        POSTEXCHANGE_TIMEOUT_MS,
-        fetchImpl
+      const response = await runWithAntigravityDiagnosticContext(
+        { operation: "onboard_user", provider: "antigravity", background: true },
+        () =>
+          fetchFirstOk(
+            config.onboardUserEndpoints,
+            { method: "POST", headers, body: JSON.stringify({ tier_id: tierId, metadata }) },
+            POSTEXCHANGE_TIMEOUT_MS,
+            fetchImpl
+          )
       );
       const result = (await response.json()) as { done?: boolean };
       if (result.done === true) return;
@@ -195,10 +217,14 @@ async function postExchangeAntigravity(
   const cliFetch = createAntigravityCliFetch(clientProfile, { provider: "antigravity" });
   const headers = getPostExchangeHeaders(clientProfile, tokens.access_token);
   const metadata = getAntigravityLoadCodeAssistMetadata(clientProfile);
-  const userInfoResponse = await cliFetch(`${config.userInfoUrl}?alt=json`, {
-    headers: { Authorization: `Bearer ${tokens.access_token}` },
-    signal: AbortSignal.timeout(POSTEXCHANGE_TIMEOUT_MS),
-  }).catch(() => null);
+  const userInfoResponse = await runWithAntigravityDiagnosticContext(
+    { operation: "oauth_userinfo", provider: "antigravity", background: true },
+    () =>
+      cliFetch(`${config.userInfoUrl}?alt=json`, {
+        headers: { Authorization: `Bearer ${tokens.access_token}` },
+        signal: AbortSignal.timeout(POSTEXCHANGE_TIMEOUT_MS),
+      })
+  ).catch(() => null);
   const userInfo = userInfoResponse?.ok
     ? ((await userInfoResponse.json()) as { email?: string })
     : {};
@@ -208,11 +234,15 @@ async function postExchangeAntigravity(
   // #11284: classify WHY discovery fails instead of silently swallowing it.
   let loadFailed = false;
   try {
-    const response = await fetchFirstOk(
-      config.loadCodeAssistEndpoints,
-      { method: "POST", headers, body: JSON.stringify({ metadata }) },
-      POSTEXCHANGE_TIMEOUT_MS,
-      cliFetch
+    const response = await runWithAntigravityDiagnosticContext(
+      { operation: "load_code_assist", provider: "antigravity", background: true },
+      () =>
+        fetchFirstOk(
+          config.loadCodeAssistEndpoints,
+          { method: "POST", headers, body: JSON.stringify({ metadata }) },
+          POSTEXCHANGE_TIMEOUT_MS,
+          cliFetch
+        )
     );
     const data = (await response.json()) as Record<string, unknown>;
     projectId = extractProjectId(data);
@@ -229,11 +259,15 @@ async function postExchangeAntigravity(
     // onboarding attempt before loadCodeAssist can discover their project.
     let onboardSucceeded = false;
     try {
-      const response = await fetchFirstOk(
-        config.onboardUserEndpoints,
-        { method: "POST", headers, body: JSON.stringify({ tier_id: tierId, metadata }) },
-        POSTEXCHANGE_TIMEOUT_MS,
-        cliFetch
+      const response = await runWithAntigravityDiagnosticContext(
+        { operation: "onboard_user", provider: "antigravity", background: true },
+        () =>
+          fetchFirstOk(
+            config.onboardUserEndpoints,
+            { method: "POST", headers, body: JSON.stringify({ tier_id: tierId, metadata }) },
+            POSTEXCHANGE_TIMEOUT_MS,
+            cliFetch
+          )
       );
       onboardSucceeded = true;
       // The discovery retry ALWAYS runs after an accepted onboarding — the
@@ -243,11 +277,15 @@ async function postExchangeAntigravity(
       // retry also comes back empty: onboarding succeeded but no Cloud Code
       // project exists — the operator must bring their own GCP project.
       const bodyText = await response.text().catch(() => "");
-      const retryResponse = await fetchFirstOk(
-        config.loadCodeAssistEndpoints,
-        { method: "POST", headers, body: JSON.stringify({ metadata }) },
-        POSTEXCHANGE_TIMEOUT_MS,
-        cliFetch
+      const retryResponse = await runWithAntigravityDiagnosticContext(
+        { operation: "load_code_assist", provider: "antigravity", background: true },
+        () =>
+          fetchFirstOk(
+            config.loadCodeAssistEndpoints,
+            { method: "POST", headers, body: JSON.stringify({ metadata }) },
+            POSTEXCHANGE_TIMEOUT_MS,
+            cliFetch
+          )
       );
       projectId = extractProjectId((await retryResponse.json()) as Record<string, unknown>);
       // Prefer the id straight from the onboarding response when discovery
@@ -390,15 +428,19 @@ async function exchangeAntigravityRefreshToken(
   if (config.clientSecret) bodyParams.client_secret = config.clientSecret;
 
   const cliFetch = createAntigravityCliFetch(clientProfile, { provider: "antigravity" });
-  const response = await cliFetch(config.tokenUrl, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      Accept: "application/json",
-      "User-Agent": getAntigravityOAuthUserAgent(clientProfile),
-    },
-    body: new URLSearchParams(bodyParams),
-  });
+  const response = await runWithAntigravityBackgroundContext(
+    { operation: "oauth_refresh", provider: "antigravity" },
+    () =>
+      cliFetch(config.tokenUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          Accept: "application/json",
+          "User-Agent": getAntigravityOAuthUserAgent(clientProfile),
+        },
+        body: new URLSearchParams(bodyParams),
+      })
+  );
 
   if (!response.ok) {
     const detail = googleErrorDetail(await response.text());

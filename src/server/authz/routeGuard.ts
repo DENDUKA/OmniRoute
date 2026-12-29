@@ -218,6 +218,10 @@ export const ALWAYS_PROTECTED_API_PATHS: ReadonlyArray<string> = [
   // client/public IPs, and the handler only calls requireManagementAuth() with no
   // alwaysRequireAuth. Found sweeping the GHSA-5926-2w35-7h4q class.
   "/api/logs/export",
+  // Full (unmasked by owner request) Antigravity HTTP diagnostic journal:
+  // headers, bodies and OAuth refresh fields include live credentials. Must stay
+  // management-authenticated even under requireLogin=false.
+  "/api/diagnostics/antigravity-http",
   // Codex CLI profile store. GET leaks the operator's account label; PUT writes
   // attacker-supplied auth.json + config.toml straight into the operator's Codex
   // CLI config (ensureCliConfigWriteAllowed() only checks CLI_ALLOW_CONFIG_WRITES,

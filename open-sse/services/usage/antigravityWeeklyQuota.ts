@@ -12,6 +12,7 @@ import { type UsageQuota, parseResetTime } from "./quota.ts";
 import { getAntigravityContentHeaders } from "../antigravityHeaders.ts";
 import type { AntigravityClientProfile } from "../antigravityClientProfile.ts";
 import { createAntigravityCliFetch } from "../../utils/antigravityGoFetch.ts";
+import { runWithAntigravityDiagnosticContext } from "../../utils/antigravityHttpDiagnostics.ts";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -22,6 +23,8 @@ interface AntigravityQuotaSummaryOptions {
   bypassQuotaCache?: boolean;
   /** Key of the 24 h last-known summary: the access token rotates about every hour. */
   connectionId?: string;
+  /** Actual connection id for diagnostic attribution/filtering. */
+  diagnosticConnectionId?: string | null;
 }
 
 export type AntigravityQuotaWindowName = "session" | "weekly";
@@ -117,29 +120,42 @@ export async function fetchAntigravityUserQuotaSummaryCached(
     quotaCache.delete(cacheKey);
   }
 
-  const promise = (async () => {
-    const cliFetch = createAntigravityCliFetch(clientProfile, { provider: "antigravity" });
-    for (const baseUrl of ANTIGRAVITY_RUNTIME_BASE_URLS) {
-      try {
-        const response = await cliFetch(`${baseUrl}/v1internal:retrieveUserQuotaSummary`, {
-          method: "POST",
-          headers: getAntigravityContentHeaders(clientProfile, accessToken, options.authMethod),
-          body: JSON.stringify(projectId ? { project: projectId } : {}),
+  const promise = (async () =>
+    runWithAntigravityDiagnosticContext(
+      {
+        operation: "retrieve_user_quota_summary",
+        provider: "antigravity",
+        connectionId: options.diagnosticConnectionId ?? null,
+        background: true,
+      },
+      async () => {
+        const cliFetch = createAntigravityCliFetch(clientProfile, {
+          provider: "antigravity",
+          connectionId: options.diagnosticConnectionId ?? null,
         });
-        if (!response.ok) continue;
-        const data = await response.json();
-        quotaCache.set(cacheKey, { data, fetchedAt: Date.now() });
-        lastKnownSummary.set(
-          buildLastKnownKey(accessToken, projectId, clientProfile, options.connectionId),
-          { data, fetchedAt: Date.now() }
-        );
-        return data;
-      } catch {
-        // Try the next Antigravity runtime endpoint.
+        for (const baseUrl of ANTIGRAVITY_RUNTIME_BASE_URLS) {
+          try {
+            const response = await cliFetch(`${baseUrl}/v1internal:retrieveUserQuotaSummary`, {
+              method: "POST",
+              headers: getAntigravityContentHeaders(clientProfile, accessToken, options.authMethod),
+              body: JSON.stringify(projectId ? { project: projectId } : {}),
+            });
+            if (!response.ok) continue;
+            const data = await response.json();
+            quotaCache.set(cacheKey, { data, fetchedAt: Date.now() });
+            lastKnownSummary.set(
+              buildLastKnownKey(accessToken, projectId, clientProfile, options.connectionId),
+              { data, fetchedAt: Date.now() }
+            );
+            return data;
+          } catch {
+            // Try the next Antigravity runtime endpoint.
+          }
+        }
+        return null;
       }
-    }
-    return null;
-  })().finally(() => quotaInflight.delete(cacheKey));
+    )
+  )().finally(() => quotaInflight.delete(cacheKey));
 
   quotaInflight.set(cacheKey, promise);
   return promise;

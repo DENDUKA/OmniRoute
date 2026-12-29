@@ -15,6 +15,7 @@
     "cluster-decisions",
     "persistence-backend-boundary",
     "ADAPTIVE_ROUTING",
-    "MODIFICATION_SCENARIOS"
+    "MODIFICATION_SCENARIOS",
+    "ANTIGRAVITY_HTTP_DIAGNOSTICS"
   ]
 }

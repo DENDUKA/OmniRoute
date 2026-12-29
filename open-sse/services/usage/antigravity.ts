@@ -52,6 +52,10 @@ import {
 } from "./antigravityWeeklyQuota.ts";
 import { getAntigravityQuotaFamily } from "../antigravityQuotaFamily.ts";
 import { createAntigravityCliFetch } from "../../utils/antigravityGoFetch.ts";
+import {
+  ensureAntigravityDiagnosticFetch,
+  runWithAntigravityDiagnosticContext,
+} from "../../utils/antigravityHttpDiagnostics.ts";
 
 type JsonRecord = Record<string, unknown>;
 type SubscriptionCacheEntry = {
@@ -117,6 +121,8 @@ interface AntigravityUsageOptions {
   bypassQuotaCache?: boolean;
   /** The connection's account e-mail, for the in-memory 24 h cache keys only. */
   accountEmail?: string;
+  /** Actual connection id for diagnostic attribution/filtering. */
+  diagnosticConnectionId?: string | null;
 }
 
 /**
@@ -231,44 +237,57 @@ async function fetchAntigravityAvailableModelsCached(
   const inflight = _antigravityAvailableModelsInflight.get(cacheKey);
   if (inflight) return inflight;
 
-  const promise = (async () => {
-    const cliFetch = createAntigravityCliFetch(clientProfile, { provider: "antigravity" });
-    let response: Response | null = null;
-    let lastError: Error | null = null;
-
-    for (const quotaApiUrl of ANTIGRAVITY_CONFIG.quotaApiUrls) {
-      try {
-        response = await cliFetch(quotaApiUrl, {
-          method: "POST",
-          headers: getAntigravityContentHeaders(clientProfile, accessToken, authMethod),
-          body: JSON.stringify(projectId ? { project: projectId } : {}),
-          signal: AbortSignal.timeout(10000),
+  const promise = (async () =>
+    runWithAntigravityDiagnosticContext(
+      {
+        operation: "fetch_available_models",
+        provider: "antigravity",
+        connectionId: options.diagnosticConnectionId ?? null,
+        background: true,
+      },
+      async () => {
+        const cliFetch = createAntigravityCliFetch(clientProfile, {
+          provider: "antigravity",
+          connectionId: options.diagnosticConnectionId ?? null,
         });
+        let response: Response | null = null;
+        let lastError: Error | null = null;
 
-        if (response.ok || response.status === 401 || response.status === 403) {
-          break;
+        for (const quotaApiUrl of ANTIGRAVITY_CONFIG.quotaApiUrls) {
+          try {
+            response = await cliFetch(quotaApiUrl, {
+              method: "POST",
+              headers: getAntigravityContentHeaders(clientProfile, accessToken, authMethod),
+              body: JSON.stringify(projectId ? { project: projectId } : {}),
+              signal: AbortSignal.timeout(10000),
+            });
+
+            if (response.ok || response.status === 401 || response.status === 403) {
+              break;
+            }
+          } catch (error) {
+            lastError = error as Error;
+          }
         }
-      } catch (error) {
-        lastError = error as Error;
+
+        if (!response) {
+          throw lastError || new Error("Antigravity API unavailable");
+        }
+
+        if (response.status === 403) {
+          return { __antigravityForbidden: true };
+        }
+
+        if (!response.ok) {
+          throw new Error(`Antigravity API error: ${response.status}`);
+        }
+
+        const data = await response.json();
+        _antigravityAvailableModelsCache.set(cacheKey, { data, fetchedAt: Date.now() });
+        return data;
       }
-    }
-
-    if (!response) {
-      throw lastError || new Error("Antigravity API unavailable");
-    }
-
-    if (response.status === 403) {
-      return { __antigravityForbidden: true };
-    }
-
-    if (!response.ok) {
-      throw new Error(`Antigravity API error: ${response.status}`);
-    }
-
-    const data = await response.json();
-    _antigravityAvailableModelsCache.set(cacheKey, { data, fetchedAt: Date.now() });
-    return data;
-  })().finally(() => {
+    )
+  )().finally(() => {
     _antigravityAvailableModelsInflight.delete(cacheKey);
   });
 
@@ -299,28 +318,41 @@ async function fetchAntigravityUserQuotaCached(
   const inflight = _antigravityUserQuotaInflight.get(cacheKey);
   if (inflight) return inflight;
 
-  const promise = (async () => {
-    try {
-      const cliFetch = createAntigravityCliFetch(clientProfile, { provider: "antigravity" });
-      for (const baseUrl of ANTIGRAVITY_RUNTIME_BASE_URLS) {
-        const response = await cliFetch(`${baseUrl}/v1internal:retrieveUserQuota`, {
-          method: "POST",
-          headers: getAntigravityContentHeaders(clientProfile, accessToken, authMethod),
-          body: JSON.stringify({ project: projectId }),
-          signal: AbortSignal.timeout(10000),
-        });
+  const promise = (async () =>
+    runWithAntigravityDiagnosticContext(
+      {
+        operation: "retrieve_user_quota",
+        provider: "antigravity",
+        connectionId: options.diagnosticConnectionId ?? null,
+        background: true,
+      },
+      async () => {
+        try {
+          const cliFetch = createAntigravityCliFetch(clientProfile, {
+            provider: "antigravity",
+            connectionId: options.diagnosticConnectionId ?? null,
+          });
+          for (const baseUrl of ANTIGRAVITY_RUNTIME_BASE_URLS) {
+            const response = await cliFetch(`${baseUrl}/v1internal:retrieveUserQuota`, {
+              method: "POST",
+              headers: getAntigravityContentHeaders(clientProfile, accessToken, authMethod),
+              body: JSON.stringify({ project: projectId }),
+              signal: AbortSignal.timeout(10000),
+            });
 
-        if (!response.ok) continue;
+            if (!response.ok) continue;
 
-        const data = await response.json();
-        _antigravityUserQuotaCache.set(cacheKey, { data, fetchedAt: Date.now() });
-        return data;
+            const data = await response.json();
+            _antigravityUserQuotaCache.set(cacheKey, { data, fetchedAt: Date.now() });
+            return data;
+          }
+          return null;
+        } catch {
+          return null;
+        }
       }
-      return null;
-    } catch {
-      return null;
-    }
-  })().finally(() => {
+    )
+  )().finally(() => {
     _antigravityUserQuotaInflight.delete(cacheKey);
   });
 
@@ -471,7 +503,8 @@ async function probeAntigravityCreditBalance(
     accessToken,
     accountId,
     projectId,
-    providerSpecificData
+    providerSpecificData,
+    options.diagnosticConnectionId ?? (accountId !== "unknown" ? accountId : null)
   )
     .then(
       (data) => {
@@ -518,63 +551,79 @@ async function probeAntigravityCreditBalanceUncached(
   accessToken: string,
   accountId: string,
   projectId?: string | null,
-  providerSpecificData: JsonRecord = {}
+  providerSpecificData: JsonRecord = {},
+  diagnosticConnectionId: string | null = null
 ): Promise<number | null> {
   try {
     if (!projectId) return null;
 
-    // Try all base URLs (some accounts only work with specific endpoints)
-    for (const baseUrl of ANTIGRAVITY_RUNTIME_BASE_URLS) {
-      const url = `${baseUrl}/v1internal:streamGenerateContent?alt=sse`;
-
-      const sessionId = getAntigravitySessionId({ connectionId: accountId, projectId });
-      const body = {
-        project: projectId,
+    return await runWithAntigravityDiagnosticContext(
+      {
+        operation: "credits_check",
+        provider: "antigravity",
+        connectionId: diagnosticConnectionId,
         model: "gemini-2-flash",
-        userAgent: "antigravity",
-        requestType: "agent",
-        requestId: generateAntigravityRequestId(),
-        enabledCreditTypes: ["GOOGLE_ONE_AI"],
-        request: {
-          model: "gemini-2-flash",
-          contents: [{ role: "user", parts: [{ text: "hi" }] }],
-          generationConfig: { maxOutputTokens: 1 },
-          sessionId,
-        },
-      };
+        background: true,
+      },
+      async () => {
+        // Try all base URLs (some accounts only work with specific endpoints)
+        for (const baseUrl of ANTIGRAVITY_RUNTIME_BASE_URLS) {
+          const url = `${baseUrl}/v1internal:streamGenerateContent?alt=sse`;
 
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${accessToken}`,
-      };
-      const clientProfile = applyAntigravityClientProfileHeaders(headers, {
-        connectionId: accountId,
-        projectId,
-        providerSpecificData,
-      });
-      const cliFetch = createAntigravityCliFetch(clientProfile, { provider: "antigravity" });
+          const sessionId = getAntigravitySessionId({ connectionId: accountId, projectId });
+          const body = {
+            project: projectId,
+            model: "gemini-2-flash",
+            userAgent: "antigravity",
+            requestType: "agent",
+            requestId: generateAntigravityRequestId(),
+            enabledCreditTypes: ["GOOGLE_ONE_AI"],
+            request: {
+              model: "gemini-2-flash",
+              contents: [{ role: "user", parts: [{ text: "hi" }] }],
+              generationConfig: { maxOutputTokens: 1 },
+              sessionId,
+            },
+          };
 
-      try {
-        const res = await cliFetch(url, {
-          method: "POST",
-          headers,
-          body: JSON.stringify(body),
-          signal: AbortSignal.timeout(10_000),
-        });
+          const headers: Record<string, string> = {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${accessToken}`,
+          };
+          const clientProfile = applyAntigravityClientProfileHeaders(headers, {
+            connectionId: accountId,
+            projectId,
+            providerSpecificData,
+          });
+          const cliFetch = createAntigravityCliFetch(clientProfile, {
+            provider: "antigravity",
+            connectionId: diagnosticConnectionId,
+            model: "gemini-2-flash",
+          });
 
-        if (!res.ok) continue;
+          try {
+            const res = await cliFetch(url, {
+              method: "POST",
+              headers,
+              body: JSON.stringify(body),
+              signal: AbortSignal.timeout(10_000),
+            });
 
-        const balance = readAntigravityProbeBalance(await res.text());
-        if (balance !== null) {
-          updateAntigravityRemainingCredits(accountId, balance);
-          return balance;
+            if (!res.ok) continue;
+
+            const balance = readAntigravityProbeBalance(await res.text());
+            if (balance !== null) {
+              updateAntigravityRemainingCredits(accountId, balance);
+              return balance;
+            }
+          } catch {
+            // Individual endpoint failure; try next
+          }
         }
-      } catch {
-        // Individual endpoint failure; try next
-      }
-    }
 
-    return null;
+        return null;
+      }
+    );
   } catch {
     // Probe is best-effort — don't let it break the usage fetch
     return null;
@@ -691,7 +740,11 @@ export async function getAntigravityUsage(
   connectionId?: string,
   options: AntigravityUsageOptions = {}
 ) {
-  const { accountEmail, ...readOptions } = options; // the e-mail leaves before any spread
+  const { accountEmail, ...baseReadOptions } = options; // the e-mail leaves before any spread
+  const readOptions: AntigravityUsageOptions = {
+    ...baseReadOptions,
+    diagnosticConnectionId: connectionId ?? null,
+  };
   const cacheId = connectionCacheId(connectionId, accountEmail);
   if (!accessToken) {
     return { plan: "Free", message: "Antigravity access token not available." };
@@ -706,14 +759,47 @@ export async function getAntigravityUsage(
     // resolver swallows feed errors, caches for 6h and coalesces concurrent lookups.
     // retrieveUserQuotaSummary below always uses the `cli` fingerprint, so warm that too.
     await Promise.all([
-      resolveAntigravityClientVersion(clientProfile),
-      resolveAntigravityClientVersion("cli"),
+      runWithAntigravityDiagnosticContext(
+        {
+          operation: "version_feed",
+          provider: "antigravity",
+          connectionId: connectionId ?? null,
+          background: true,
+        },
+        () =>
+          resolveAntigravityClientVersion(
+            clientProfile,
+            ensureAntigravityDiagnosticFetch(fetch, {
+              transport: "node_fetch",
+              provider: "antigravity",
+              connectionId: connectionId ?? null,
+            })
+          )
+      ),
+      runWithAntigravityDiagnosticContext(
+        {
+          operation: "version_feed",
+          provider: "antigravity",
+          connectionId: connectionId ?? null,
+          background: true,
+        },
+        () =>
+          resolveAntigravityClientVersion(
+            "cli",
+            ensureAntigravityDiagnosticFetch(fetch, {
+              transport: "node_fetch",
+              provider: "antigravity",
+              connectionId: connectionId ?? null,
+            })
+          )
+      ),
     ]);
     subscriptionInfo = await getAntigravitySubscriptionInfoCached(
       accessToken,
       providerSpecificData,
       cacheId,
-      connectionProjectId
+      connectionProjectId,
+      connectionId ?? null
     );
     const savedProjectId =
       typeof providerSpecificData?.projectId === "string" && providerSpecificData.projectId.trim()
@@ -946,7 +1032,8 @@ async function getAntigravitySubscriptionInfoCached(
   accessToken: string,
   providerSpecificData?: JsonRecord,
   connectionId?: string,
-  connectionProjectId?: string
+  connectionProjectId?: string,
+  diagnosticConnectionId: string | null = null
 ): Promise<unknown> {
   const profile = getAntigravityClientProfile({ providerSpecificData });
   // Keyed by the connection: the access token rotates about every hour, well inside the 24 h TTL.
@@ -964,7 +1051,11 @@ async function getAntigravitySubscriptionInfoCached(
     return cached.data;
   }
 
-  const data = await getAntigravitySubscriptionInfo(accessToken, providerSpecificData);
+  const data = await getAntigravitySubscriptionInfo(
+    accessToken,
+    providerSpecificData,
+    diagnosticConnectionId
+  );
   if (data != null) {
     _antigravitySubCache.set(cacheKey, { data, fetchedAt: Date.now() });
   }
@@ -977,20 +1068,38 @@ async function getAntigravitySubscriptionInfoCached(
  */
 async function getAntigravitySubscriptionInfo(
   accessToken: string,
-  providerSpecificData?: JsonRecord
+  providerSpecificData?: JsonRecord,
+  diagnosticConnectionId: string | null = null
 ): Promise<unknown | null> {
   try {
-    const profile = getAntigravityClientProfile({ providerSpecificData });
-    const cliFetch = createAntigravityCliFetch(profile, { provider: "antigravity" });
-    const response = await cliFetch(ANTIGRAVITY_CONFIG.loadProjectApiUrl, {
-      method: "POST",
-      headers: getAntigravityContentHeaders(profile, accessToken, providerSpecificData?.authMethod),
-      body: JSON.stringify({ metadata: getAntigravityLoadCodeAssistMetadata(profile) }),
-    });
+    return await runWithAntigravityDiagnosticContext(
+      {
+        operation: "load_code_assist",
+        provider: "antigravity",
+        connectionId: diagnosticConnectionId,
+        background: true,
+      },
+      async () => {
+        const profile = getAntigravityClientProfile({ providerSpecificData });
+        const cliFetch = createAntigravityCliFetch(profile, {
+          provider: "antigravity",
+          connectionId: diagnosticConnectionId,
+        });
+        const response = await cliFetch(ANTIGRAVITY_CONFIG.loadProjectApiUrl, {
+          method: "POST",
+          headers: getAntigravityContentHeaders(
+            profile,
+            accessToken,
+            providerSpecificData?.authMethod
+          ),
+          body: JSON.stringify({ metadata: getAntigravityLoadCodeAssistMetadata(profile) }),
+        });
 
-    if (!response.ok) return null;
+        if (!response.ok) return null;
 
-    return await response.json();
+        return await response.json();
+      }
+    );
   } catch {
     return null;
   }

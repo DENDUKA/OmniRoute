@@ -436,6 +436,13 @@ const LOGS_GROUP: SidebarItemGroup = {
       icon: "view_timeline",
     },
     {
+      id: "antigravity-http-diagnostics",
+      href: "/dashboard/logs/antigravity-http",
+      i18nKey: "antigravityHttpDiagnostics",
+      subtitleKey: "antigravityHttpDiagnosticsSubtitle",
+      icon: "network_ping",
+    },
+    {
       id: "conversations",
       href: "/dashboard/conversations",
       i18nKey: "conversations",

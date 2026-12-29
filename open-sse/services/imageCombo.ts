@@ -22,6 +22,8 @@ import {
 } from "@omniroute/open-sse/services/comboKeyScope.ts";
 import { imageDispatchFallbackClassification } from "@omniroute/open-sse/handlers/imageGeneration/fallbackClassification.ts";
 import { handleImageGeneration } from "@omniroute/open-sse/handlers/imageGeneration.ts";
+import { resolveNoLogEnabled } from "@omniroute/open-sse/handlers/chatCore/headers.ts";
+import { resolveIncomingCorrelationId } from "@/shared/utils/correlationPreserve";
 import { resolveRequestedImageCount } from "@omniroute/open-sse/handlers/imageGeneration/fanOut.ts";
 import { attachOmniRouteMetaHeaders } from "@/domain/omnirouteResponseMeta";
 import { generateRequestId } from "@/shared/utils/requestId";
@@ -413,9 +415,13 @@ export async function executeImageCombo(
   auth: {
     prepareFalInput?: PrepareFalInput | null;
     request: Request;
-    policy: { apiKeyInfo?: { id?: string; name?: string } | null };
+    policy: { apiKeyInfo?: { id?: string; name?: string; noLog?: unknown } | null };
     /** GHSA-3w2r: the caller key's scope; omitted = unrestricted (unchanged). */
     keyScope?: ComboKeyScope;
+    /** Resolved by the route; falls back to API-key flag / `x-omniroute-no-log`. */
+    noLog?: boolean;
+    /** Caller correlation id; generated once per combo request when absent. */
+    correlationId?: string;
   },
   startTime: number,
   log: typeof logger
@@ -424,6 +430,12 @@ export async function executeImageCombo(
   const resolved = await resolveImageComboTargets(comboName, auth.keyScope);
   if ("response" in resolved) return resolved.response;
   const { targets: imageTargets, allowedConnections, strategy } = resolved;
+  const noLog =
+    auth.noLog ?? resolveNoLogEnabled(auth.policy?.apiKeyInfo, auth.request?.headers ?? null);
+  const correlationId =
+    auth.correlationId ??
+    resolveIncomingCorrelationId(auth.request?.headers.get("x-correlation-id")) ??
+    generateRequestId();
 
   // 3. Iterate targets in priority order (first healthy target wins).
   //    The skip / terminal classification lives in the shared runImageComboTargets
@@ -455,6 +467,8 @@ export async function executeImageCombo(
             credentials,
             log,
             signal: auth.request?.signal || null,
+            noLog,
+            correlationId,
           })
       )) as ImageGenerationResult,
     onSuccess: async (credentials) => {

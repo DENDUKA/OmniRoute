@@ -23,6 +23,9 @@ import { executeImageWithCredentialFallback } from "@/sse/services/imageCredenti
 import { imageQuotaPreflightOptions } from "@/sse/services/imageQuotaSelectionPolicy";
 import { rejectRetiredCommonChatGptWebProvider } from "@/lib/providers/chatgptWebRetirementResponse";
 import { getImageLongJobOptions } from "@/lib/images/imageGenerationLongJobs";
+import { resolveNoLogEnabled } from "@omniroute/open-sse/handlers/chatCore/headers.ts";
+import { resolveIncomingCorrelationId } from "@/shared/utils/correlationPreserve";
+import { generateRequestId } from "@/shared/utils/requestId";
 
 function providerImagePolicy(rawProvider: string, providerId: string) {
   if (providerId === "qoder") {
@@ -100,6 +103,10 @@ export async function POST(request, { params }) {
   const scope = await enforceApiKeyPolicyWithScope(request, body.model);
   if (scope.rejection) return scope.rejection;
   const { policy } = scope;
+  // Honor the same no-log contract as chat for the Antigravity image diagnostics journal.
+  const noLog = resolveNoLogEnabled(policy.apiKeyInfo, request.headers);
+  const correlationId =
+    resolveIncomingCorrelationId(request.headers.get("x-correlation-id")) ?? generateRequestId();
 
   // Validate provider match
   const modelProvider = body.model.split("/")[0];
@@ -142,6 +149,8 @@ export async function POST(request, { params }) {
     requestedModel,
     credentials,
     allowedConnections: scope.allowedConnections,
+    noLog,
+    correlationId,
     execute: (attemptCredentials) =>
       runImageRequestWithAccounting(
         {
@@ -158,6 +167,8 @@ export async function POST(request, { params }) {
             body,
             credentials: attemptCredentials,
             log,
+            noLog,
+            correlationId,
             ...jobOptions,
           })
       ),
