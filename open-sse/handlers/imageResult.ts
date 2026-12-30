@@ -6,13 +6,13 @@ import { stringifyImageErrorForLog } from "./imageErrorLog.ts";
 export { saveCallLog };
 
 function writeImageResultLog(
-  { requestBody, responseBody, noLog, ...summary }: Record<string, unknown>,
+  { requestBody, responseBody, ...summary }: Record<string, unknown>,
   metadataOnly = false
 ) {
-  const entry = metadataOnly
-    ? summary
-    : { ...summary, requestBody, responseBody };
-  saveCallLog(noLog === true ? { ...entry, noLog: true } : entry, metadataOnly).catch(() => {});
+  saveCallLog(
+    metadataOnly ? summary : { ...summary, requestBody, responseBody },
+    metadataOnly
+  ).catch(() => {});
 }
 
 export function saveImageSuccessResult({
@@ -22,7 +22,6 @@ export function saveImageSuccessResult({
   requestBody = null,
   responseBody = null,
   metadataOnly = false,
-  noLog = false,
   created = null,
   images,
   outputFormat = undefined,
@@ -38,7 +37,6 @@ export function saveImageSuccessResult({
       duration: Date.now() - startTime,
       requestBody,
       responseBody,
-      ...(noLog === true ? { noLog: true } : {}),
     },
     metadataOnly
   );
@@ -61,7 +59,6 @@ export function saveImageErrorResult({
   error,
   requestBody = null,
   metadataError,
-  noLog = false,
   path = "/v1/images/generations",
   // #8307: opt-in signal for executeImageWithCredentialFallback — set by a
   // provider handler when the failure is account/session-specific (expired
@@ -78,8 +75,6 @@ export function saveImageErrorResult({
   startTime: number;
   error: unknown;
   requestBody?: unknown;
-  /** Suppress request/response content in the call log (API-key `no_log` or `x-omniroute-no-log`). */
-  noLog?: boolean;
   /** Fixed diagnostic for a metadata-only row; never derived from provider payload. */
   metadataError?: string;
   path?: string;
@@ -96,7 +91,6 @@ export function saveImageErrorResult({
       duration: Date.now() - startTime,
       error: metadataError ?? stringifyImageErrorForLog(error).slice(0, 500),
       requestBody,
-      ...(noLog === true ? { noLog: true } : {}),
     },
     metadataError !== undefined
   );

@@ -64,10 +64,6 @@ import {
 } from "./antigravityProjectBootstrap.ts";
 import { getAntigravityClientProfile } from "./antigravityClientProfile.ts";
 import { createAntigravityCliFetch } from "../utils/antigravityGoFetch.ts";
-import {
-  runWithAntigravityDiagnosticContext,
-  runWithAntigravityRefreshContext,
-} from "../utils/antigravityHttpDiagnostics.ts";
 import { persistDiscoveredAntigravityProjectId } from "./antigravityProjectPersist.ts";
 import { refreshCodexToken } from "./tokenRefresh/providers/codex.ts";
 import { refreshChatGptToken } from "./tokenRefresh/providers/chatgpt.ts";
@@ -400,107 +396,78 @@ async function _getAccessTokenInternal(provider, credentials, log, proxyConfig: 
     case "gemini":
     case "antigravity":
     case "agy": {
-      // Keep the OAuth refresh and the optional project recovery in one diagnostic
-      // context: a client-request refresh inherits that request's logicalId/noLog,
-      // while a standalone background refresh gets its own explicit background context.
-      return runWithAntigravityRefreshContext(
-        {
-          operation: "oauth_refresh",
-          provider,
-          connectionId: credentials.connectionId ?? null,
-        },
-        async () => {
-          // Google binds each refresh token to the client that issued it. When
-          // the operator overrides the client via env, connections authorized by
-          // the built-in desktop client must not be refreshed against the custom
-          // one (401 unauthorized_client, 2026-08-30 incident).
-          const refreshClient = selectGoogleRefreshClient(
-            provider,
-            credentials.providerSpecificData?.oauthClient,
-            PROVIDERS[provider]
-          );
-          const antigravityClientProfile =
-            provider === "antigravity" || provider === "agy"
-              ? getAntigravityClientProfile(credentials)
-              : undefined;
-          const result = await refreshGoogleToken(
-            credentials.refreshToken,
-            refreshClient.clientId,
-            refreshClient.clientSecret,
-            log,
-            proxyConfig,
-            antigravityClientProfile
-              ? {
-                  provider,
-                  clientProfile: antigravityClientProfile,
-                  connectionId: credentials.connectionId ?? null,
-                }
-              : undefined
-          );
-
-          // Google One AI accounts get no projectId at OAuth exchange time.
-          // Recover it via loadCodeAssist so downstream routing works.
-          if (
-            result?.accessToken &&
-            (provider === "antigravity" || provider === "agy") &&
-            !credentials.providerSpecificData?.isProjectIdManual &&
-            !(
-              isUsableAntigravityProjectId(credentials.projectId) ||
-              isUsableAntigravityProjectId(credentials.providerSpecificData?.projectId)
-            )
-          ) {
-            try {
-              const clientProfile = antigravityClientProfile ?? "ide";
-              const discovered = await runWithAntigravityDiagnosticContext(
-                {
-                  operation: "load_code_assist",
-                  provider,
-                  connectionId: credentials.connectionId ?? null,
-                },
-                () =>
-                  ensureAntigravityProjectAssigned(
-                    result.accessToken,
-                    createAntigravityCliFetch(clientProfile, {
-                      provider,
-                      connectionId: credentials.connectionId ?? null,
-                    }),
-                    clientProfile
-                  )
-              );
-              if (isUsableAntigravityProjectId(discovered)) {
-                // The refresh result type declares only the token fields; the antigravity
-                // recovery adds these two alongside them.
-                const recovery = result as {
-                  projectId?: string;
-                  providerSpecificData?: Record<string, unknown>;
-                };
-                recovery.projectId = discovered;
-                recovery.providerSpecificData = {
-                  ...(credentials.providerSpecificData || {}),
-                  ...(recovery.providerSpecificData || {}),
-                  projectId: discovered,
-                };
-                if (credentials.connectionId) {
-                  await persistDiscoveredAntigravityProjectId(
-                    credentials.connectionId,
-                    discovered,
-                    credentials.providerSpecificData
-                  );
-                }
-                log?.info?.("TOKEN", "Antigravity projectId discovered during token refresh", {
-                  projectId: discovered,
-                });
-              }
-            } catch (discoveryError) {
-              const msg =
-                discoveryError instanceof Error ? discoveryError.message : String(discoveryError);
-              log?.warn?.("TOKEN", `Antigravity projectId discovery failed: ${msg}`);
-            }
-          }
-
-          return result;
-        }
+      // Google binds each refresh token to the client that issued it. When
+      // the operator overrides the client via env, connections authorized by
+      // the built-in desktop client must not be refreshed against the custom
+      // one (401 unauthorized_client, 2026-08-30 incident).
+      const refreshClient = selectGoogleRefreshClient(
+        provider,
+        credentials.providerSpecificData?.oauthClient,
+        PROVIDERS[provider]
       );
+      const antigravityClientProfile =
+        provider === "antigravity" || provider === "agy"
+          ? getAntigravityClientProfile(credentials)
+          : undefined;
+      const result = await refreshGoogleToken(
+        credentials.refreshToken,
+        refreshClient.clientId,
+        refreshClient.clientSecret,
+        log,
+        proxyConfig,
+        antigravityClientProfile ? { provider, clientProfile: antigravityClientProfile } : undefined
+      );
+
+      // Google One AI accounts get no projectId at OAuth exchange time.
+      // Recover it via loadCodeAssist so downstream routing works.
+      if (
+        result?.accessToken &&
+        (provider === "antigravity" || provider === "agy") &&
+        !credentials.providerSpecificData?.isProjectIdManual &&
+        !(
+          isUsableAntigravityProjectId(credentials.projectId) ||
+          isUsableAntigravityProjectId(credentials.providerSpecificData?.projectId)
+        )
+      ) {
+        try {
+          const clientProfile = antigravityClientProfile ?? "ide";
+          const discovered = await ensureAntigravityProjectAssigned(
+            result.accessToken,
+            createAntigravityCliFetch(clientProfile, { provider }),
+            clientProfile
+          );
+          if (isUsableAntigravityProjectId(discovered)) {
+            // The refresh result type declares only the token fields; the antigravity
+            // recovery adds these two alongside them.
+            const recovery = result as {
+              projectId?: string;
+              providerSpecificData?: Record<string, unknown>;
+            };
+            recovery.projectId = discovered;
+            recovery.providerSpecificData = {
+              ...(credentials.providerSpecificData || {}),
+              ...(recovery.providerSpecificData || {}),
+              projectId: discovered,
+            };
+            if (credentials.connectionId) {
+              await persistDiscoveredAntigravityProjectId(
+                credentials.connectionId,
+                discovered,
+                credentials.providerSpecificData
+              );
+            }
+            log?.info?.("TOKEN", "Antigravity projectId discovered during token refresh", {
+              projectId: discovered,
+            });
+          }
+        } catch (discoveryError) {
+          const msg =
+            discoveryError instanceof Error ? discoveryError.message : String(discoveryError);
+          log?.warn?.("TOKEN", `Antigravity projectId discovery failed: ${msg}`);
+        }
+      }
+
+      return result;
     }
 
     case "copilot-m365-web":

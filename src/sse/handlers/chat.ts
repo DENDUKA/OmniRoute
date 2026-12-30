@@ -123,9 +123,6 @@ import { getPassthroughProviders } from "@omniroute/open-sse/config/providerRegi
 import { isPassiveCodex } from "@omniroute/open-sse/services/tokenRefresh/passiveCodex.ts";
 import * as log from "../utils/logger";
 import { checkAndRefreshToken } from "../services/tokenRefresh";
-import { resolveNoLogEnabled } from "@omniroute/open-sse/handlers/chatCore/headers.ts";
-import { runWithAntigravityRequestContext } from "@omniroute/open-sse/utils/antigravityHttpDiagnostics.ts";
-import { SUPPRESS_REQUEST_PERSISTENCE_FIELD } from "@omniroute/open-sse/services/combo/requestPersistence.ts";
 import {
   isCodexResponseCurrent,
   readCodexQuotaOwner,
@@ -2738,28 +2735,9 @@ async function handleSingleModelChat(
       }
       let refreshedCredentials;
       try {
-        // This proactive refresh runs before chatCore creates its own request capture.
-        // Give it the same request noLog policy and logical id as the request it serves
-        // so a no-log API key/header never persists refresh or access tokens. An
-        // upstream-only combo draft is also persistence-suppressed.
-        const upstreamOnly =
-          body &&
-          typeof body === "object" &&
-          (body as Record<string, unknown>)[SUPPRESS_REQUEST_PERSISTENCE_FIELD] === true;
-        const refreshNoLog =
-          upstreamOnly === true ||
-          resolveNoLogEnabled(apiKeyInfo, clientRawRequest?.headers ?? request?.headers ?? null);
-        refreshedCredentials = await runWithAntigravityRequestContext(
-          {
-            logicalId: runtimeOptions.correlationId ?? null,
-            operation: "oauth_refresh",
-            provider,
-            connectionId: credentials.connectionId ?? null,
-            model: effectiveModel,
-            noLog: refreshNoLog,
-          },
-          () => checkAndRefreshToken(provider, credentials)
-        ).catch(agyLease.releasingRethrow(leaseId));
+        refreshedCredentials = await checkAndRefreshToken(provider, credentials).catch(
+          agyLease.releasingRethrow(leaseId)
+        );
       } catch (error) {
         releaseOAuthSession();
         if (!(error instanceof StaleCodexOperationError)) throw error;

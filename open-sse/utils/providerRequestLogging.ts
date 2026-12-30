@@ -3,11 +3,6 @@ import {
   dispatchContext,
   type CaptureHolder,
 } from "./providerRequestCaptureContext.ts";
-import {
-  createAntigravityDiagnosticRuntime,
-  runWithAntigravityDiagnosticContext,
-  type AntigravityDiagnosticContextMeta,
-} from "./antigravityHttpDiagnostics.ts";
 export {
   currentHttpAttemptCollector,
   isProviderRequestCaptureActive,
@@ -26,10 +21,6 @@ export type ProviderRequestPrepared = {
 
 export type Capture = {
   httpAttempts?: HttpAttemptCollector;
-  /** Fail closed when request privacy is not explicitly provided by the caller. */
-  noLog?: boolean;
-  /** Optional logical request identity for the Antigravity HTTP diagnostic journal. */
-  diagnostics?: AntigravityDiagnosticContextMeta;
   capture: (request: ProviderRequestPrepared) => Promise<void> | void;
   body: (fallback: unknown) => unknown;
   latest?: () => ProviderRequestPrepared | null;
@@ -157,17 +148,13 @@ export function onDispatchStart(listener: DispatchStartListener): void {
   getDispatchStartListeners().add(listener);
 }
 
-export function runWithCapture<T>(requestCapture: Capture | null, fn: () => Promise<T>): Promise<T> {
+export function runWithCapture<T>(requestCapture: Capture, fn: () => Promise<T>): Promise<T> {
   installFetchCapture();
   const dispatch = { settled: false };
   return dispatchContext.run(dispatch, () => {
     for (const listener of getDispatchStartListeners()) listener();
     const holder: CaptureHolder = { capture: requestCapture };
-    const diagnostics = requestCapture?.diagnostics;
-    const run = diagnostics
-      ? () => runWithAntigravityDiagnosticContext(diagnostics, fn)
-      : fn;
-    return captureState.context.run(holder, run).finally(() => {
+    return captureState.context.run(holder, fn).finally(() => {
       dispatch.settled = true;
       // Detach the Capture from the ALS store as soon as the dispatch is over: the
       // async resources that outlive the call (sockets, streams) would otherwise pin
@@ -266,17 +253,10 @@ function looksLikeProviderRequestBody(body: unknown) {
 
 export function createPreparedRequestLogger(
   reqLogger: RequestLoggerLike,
-  scope: PendingRequestScope,
-  noLog = true,
-  diagnostics?: AntigravityDiagnosticContextMeta
+  scope: PendingRequestScope
 ): Capture {
   let latest: ProviderRequestPrepared | null = null;
-  const diagnosticsMeta = diagnostics
-    ? { ...diagnostics, runtime: diagnostics.runtime ?? createAntigravityDiagnosticRuntime() }
-    : undefined;
   return {
-    noLog,
-    ...(diagnosticsMeta ? { diagnostics: diagnosticsMeta } : {}),
     httpAttempts: new HttpAttemptCollector(),
     capture(request) {
       // Defense in depth: the ALS holder is already emptied when a dispatch settles, but

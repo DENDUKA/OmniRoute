@@ -1,10 +1,8 @@
-import { AsyncLocalStorage } from "node:async_hooks";
-import { randomUUID } from "node:crypto";
 import {
   currentHttpAttemptCollector,
-  currentProviderNoLog,
   isProviderRequestCaptureActive,
 } from "./providerRequestCaptureContext.ts";
+import { randomUUID } from "node:crypto";
 import type { HttpAttemptRecord, UpstreamHttpSummary } from "./upstreamHttp.ts";
 
 export type HttpAttemptMetadata = Pick<
@@ -19,14 +17,6 @@ export type HttpAttemptRejectionSlot = { selection: HttpAttemptSelection | null 
 const responses = new WeakMap<object, HttpAttemptRef>();
 const owners = new WeakMap<HttpAttemptRef, HttpAttemptCollector>();
 const encoder = new TextEncoder();
-export type OutboundAttemptContext = Readonly<{ id: string; noLog: boolean }>;
-type OutboundAttemptHolder = { current: OutboundAttemptContext | null };
-const attemptContext = new AsyncLocalStorage<OutboundAttemptHolder>();
-
-/** Available only while the physical send is in progress. */
-export function currentOutboundAttempt(): OutboundAttemptContext | undefined {
-  return attemptContext.getStore()?.current ?? undefined;
-}
 // Escaped scalar budgets leave room for fixed fields and response completion within 1 KiB.
 function bounded(value: unknown, bytes: number): string {
   const text = typeof value === "string" ? value : "unknown";
@@ -165,16 +155,7 @@ export async function observeProviderHttpSend(
     /* logging is best effort */
   }
   try {
-    const holder: OutboundAttemptHolder = {
-      current: { id: ref?.record.id ?? randomUUID(), noLog: currentProviderNoLog() },
-    };
-    const response = await attemptContext.run(holder, async () => {
-      try {
-        return await send();
-      } finally {
-        holder.current = null;
-      }
-    });
+    const response = await send();
     try {
       if (ref && isProviderRequestCaptureActive()) collector?.complete(ref, response);
     } catch {

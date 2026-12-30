@@ -14,7 +14,6 @@ import {
   antigravityPersistStatus,
 } from "@/lib/oauth/antigravityProjectGate";
 import { createAntigravityCliFetch } from "@omniroute/open-sse/utils/antigravityGoFetch.ts";
-import { runWithAntigravityDiagnosticContext } from "@omniroute/open-sse/utils/antigravityHttpDiagnostics.ts";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -131,14 +130,10 @@ export async function enrichWithAntigravityBackend(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
   try {
-    const userInfoRes = await runWithAntigravityDiagnosticContext(
-      { operation: "oauth_userinfo", provider: "agy", background: true },
-      () =>
-        cliFetch(`${AGY_CONFIG.userInfoUrl}?alt=json`, {
-          headers: { Authorization: `Bearer ${parsed.accessToken}` },
-          signal: controller.signal,
-        })
-    );
+    const userInfoRes = await cliFetch(`${AGY_CONFIG.userInfoUrl}?alt=json`, {
+      headers: { Authorization: `Bearer ${parsed.accessToken}` },
+      signal: controller.signal,
+    });
     if (userInfoRes.ok) {
       email = toNonEmptyString(toRecord(await userInfoRes.json()).email);
     }
@@ -153,31 +148,26 @@ export async function enrichWithAntigravityBackend(
   try {
     const headers = getAntigravityContentHeaders("cli", parsed.accessToken, parsed.authMethod);
     const metadata = getAntigravityLoadCodeAssistMetadata("cli");
-    await runWithAntigravityDiagnosticContext(
-      { operation: "load_code_assist", provider: "agy", background: true },
-      async () => {
-        for (const endpoint of AGY_CONFIG.loadCodeAssistEndpoints) {
-          try {
-            const res = await cliFetch(endpoint, {
-              method: "POST",
-              headers,
-              body: JSON.stringify({ metadata }),
-              signal: loadController.signal,
-            });
-            if (!res.ok) continue;
-            const data = toRecord(await res.json());
-            const project = data.cloudaicompanionProject;
-            projectId =
-              (typeof project === "string" ? toNonEmptyString(project) : null) ??
-              toNonEmptyString(toRecord(project).id);
-            tier = extractCodeAssistOnboardTierId(data) || null;
-            break;
-          } catch {
-            // try next endpoint
-          }
-        }
+    for (const endpoint of AGY_CONFIG.loadCodeAssistEndpoints) {
+      try {
+        const res = await cliFetch(endpoint, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ metadata }),
+          signal: loadController.signal,
+        });
+        if (!res.ok) continue;
+        const data = toRecord(await res.json());
+        const project = data.cloudaicompanionProject;
+        projectId =
+          (typeof project === "string" ? toNonEmptyString(project) : null) ??
+          toNonEmptyString(toRecord(project).id);
+        tier = extractCodeAssistOnboardTierId(data) || null;
+        break;
+      } catch {
+        // try next endpoint
       }
-    );
+    }
   } catch {
     // best effort — projectId stays null
   } finally {

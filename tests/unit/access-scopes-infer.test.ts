@@ -23,27 +23,6 @@ test("admin-prefix routes require admin for ANY method", () => {
   assert.equal(inferRequiredScope("POST", "/api/services/foo/start"), "admin");
 });
 
-test("Antigravity HTTP diagnostics require admin for every method and path", () => {
-  const paths = [
-    "/api/diagnostics/antigravity-http",
-    "/api/diagnostics/antigravity-http/status",
-    "/api/diagnostics/antigravity-http/config",
-    "/api/diagnostics/antigravity-http/enable",
-    "/api/diagnostics/antigravity-http/disable",
-    "/api/diagnostics/antigravity-http/cleanup",
-    "/api/diagnostics/antigravity-http/records",
-    "/api/diagnostics/antigravity-http/records/record-1",
-    "/api/diagnostics/antigravity-http/export",
-  ];
-  for (const path of paths) {
-    for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]) {
-      assert.equal(inferRequiredScope(method, path), "admin", `${method} ${path}`);
-    }
-  }
-  assert.equal(inferRequiredScope("GET", "/api/diagnostics/antigravity-http-notes"), "read");
-  assert.equal(inferRequiredScope("POST", "/api/diagnostics/antigravity-http-notes"), "write");
-});
-
 test("admin-mutation prefixes: GET stays read, mutations become admin", () => {
   // providers: status is read, but creating/rotating is admin
   assert.equal(inferRequiredScope("GET", "/api/providers/status"), "read");

@@ -29,10 +29,6 @@ export const ADMIN_SCOPE_PREFIXES: readonly string[] = [
   "/api/policy", // policy engine
   "/api/services", // embedded-service lifecycle (also loopback-blocked)
   "/api/mcp", // MCP process surface (also loopback-blocked)
-  // Antigravity HTTP diagnostics expose unmasked credentials (headers, OAuth
-  // refresh fields, bodies) and can enable capture or clear the journal. A
-  // read/write-scoped token must never reach any method under this prefix.
-  "/api/diagnostics/antigravity-http",
 ];
 
 /** Require `admin` only for mutating methods; GET/HEAD under these stay `read`. */

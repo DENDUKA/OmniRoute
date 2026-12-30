@@ -4,7 +4,6 @@ import { sanitizeErrorMessage } from "@omniroute/open-sse/utils/error.ts";
 import { getProviderCredentialsWithQuotaPreflight } from "./auth";
 import { isCredentialDiagnosticSentinel } from "./credentialSentinel";
 import { checkAndRefreshToken } from "./tokenRefresh";
-import { runWithAntigravityRequestContext } from "@omniroute/open-sse/utils/antigravityHttpDiagnostics.ts";
 import { imageQuotaPreflightOptions } from "./imageQuotaSelectionPolicy";
 import * as log from "../utils/logger";
 
@@ -32,10 +31,6 @@ interface ImageCredentialRetryOptions {
   // GHSA-3w2r: the caller key's connection scope. Account fallback must stay
   // inside it exactly like the first selection did. null = unscoped.
   allowedConnections?: string[] | null;
-  // Same per-key `no_log` / `x-omniroute-no-log` decision and client correlation id
-  // as the image request itself, so a request-time token refresh respects noLog.
-  noLog?: boolean;
-  correlationId?: string | null;
   // Injectable so unit tests can drive multi-account fallback deterministically
   // without a live DB-backed credential store; production always uses the real
   // getProviderCredentialsWithQuotaPreflight-backed selectNextCredentials below.
@@ -177,8 +172,6 @@ export async function executeImageWithCredentialFallback({
   credentials,
   execute,
   allowedConnections = null,
-  noLog = false,
-  correlationId = null,
   selectNextCredentials = defaultSelectNextCredentials,
 }: ImageCredentialRetryOptions): Promise<ImageCredentialRetryResult> {
   // Preserve direct dispatch for local/no-auth providers, but never for a scoped key.
@@ -207,17 +200,7 @@ export async function executeImageWithCredentialFallback({
     if (connectionId) excludedConnectionIds.add(connectionId);
 
     try {
-      currentCredentials = await runWithAntigravityRequestContext(
-        {
-          logicalId: correlationId,
-          operation: "oauth_refresh",
-          provider,
-          connectionId,
-          model: requestedModel,
-          noLog: noLog === true,
-        },
-        () => checkAndRefreshToken(provider, currentCredentials)
-      );
+      currentCredentials = await checkAndRefreshToken(provider, currentCredentials);
     } catch (error) {
       log.warn("IMAGE", "Credential refresh failed; trying another image-provider account", {
         provider,

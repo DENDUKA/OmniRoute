@@ -13,7 +13,6 @@ import { DATA_DIR, DB_BACKUPS_DIR, getDbInstance } from "./core";
 import { invalidateConnectionSpeedCache } from "./cacheInvalidation";
 import { bumpAvailabilityCacheVersion } from "./stateReset";
 import { pruneExpiredDashboardSessions } from "./dashboardSessions";
-import { cleanupAntigravityHttpDiagnostics } from "./antigravityHttpDiagnostics";
 import { deleteAgentSessionMessagesBefore } from "./agentSessionMessages";
 import { removeStaleBackupTemps, removeStaleSnapshotTemps } from "./backupRetention";
 import { getUserDatabaseSettings } from "./databaseSettings";
@@ -1316,18 +1315,6 @@ export async function runScheduledCleanupPass(phase: "startup" | "periodic"): Pr
     pruneExpiredDashboardSessions();
   } catch (pruneErr) {
     console.error(`[Cleanup] ${label} removal of expired dashboard sessions failed:`, pruneErr);
-  }
-  // Diagnostic journal retention is independent of autoCleanupEnabled: the
-  // mode is explicitly requested by the operator and carries live secrets.
-  try {
-    const diagnostics = cleanupAntigravityHttpDiagnostics();
-    if (diagnostics.deleted > 0 || diagnostics.markedIncomplete > 0) {
-      console.log(
-        `[Cleanup] Antigravity HTTP diagnostics: deleted ${diagnostics.deleted}, marked incomplete ${diagnostics.markedIncomplete}`
-      );
-    }
-  } catch (diagErr) {
-    console.error(`[Cleanup] ${label} Antigravity HTTP diagnostics cleanup failed:`, diagErr);
   }
   const result = await runAutoCleanup();
   if (result.totalDeleted > 0) {

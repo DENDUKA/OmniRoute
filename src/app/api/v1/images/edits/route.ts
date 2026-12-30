@@ -61,9 +61,6 @@ import {
 import * as log from "@/sse/utils/logger";
 import { toJsonErrorPayload } from "@/shared/utils/upstreamError";
 import { enforceApiKeyPolicy } from "@/shared/utils/apiKeyPolicy";
-import { resolveNoLogEnabled } from "@omniroute/open-sse/handlers/chatCore/headers.ts";
-import { resolveIncomingCorrelationId } from "@/shared/utils/correlationPreserve";
-import { generateRequestId } from "@/shared/utils/requestId";
 import { enforceClientApiRouteAuth } from "@/shared/utils/clientApiRouteAuth";
 import {
   createComboTargetKeyGate,
@@ -300,8 +297,6 @@ interface ImageEditContext {
   keyScope: ComboKeyScope;
   request: Request;
   accounting: EditAccountingBase;
-  noLog: boolean;
-  correlationId: string;
 }
 
 function usesOpenAIEditControls(config: ReturnType<typeof getImageProvider> | null) {
@@ -678,8 +673,6 @@ async function dispatchImageEditTarget(
       credentials: credentials as never,
       log,
       signal: request.signal,
-      noLog: ctx.noLog,
-      correlationId: ctx.correlationId,
     })) as ImageComboDispatchResult;
   }
 
@@ -1031,9 +1024,6 @@ async function postHandler(request: Request, _context?: unknown) {
     if (comboPolicy.rejection) return comboPolicy.rejection;
     const scope = await resolveKeyConnectionScope(comboPolicy.apiKeyInfo);
     if (scope.rejection) return scope.rejection;
-    const comboNoLog = resolveNoLogEnabled(comboPolicy.apiKeyInfo, request.headers);
-    const comboCorrelationId =
-      resolveIncomingCorrelationId(request.headers.get("x-correlation-id")) ?? generateRequestId();
     return executeImageEditCombo(fullModel, {
       options: input.options,
       controls: input.controls,
@@ -1051,8 +1041,6 @@ async function postHandler(request: Request, _context?: unknown) {
       },
       request,
       accounting: { apiKeyInfo: comboPolicy.apiKeyInfo, startTime },
-      noLog: comboNoLog,
-      correlationId: comboCorrelationId,
     });
   }
 
@@ -1083,9 +1071,6 @@ async function postHandler(request: Request, _context?: unknown) {
       ? policy.apiKeyInfo.allowedConnections
       : null;
   const accounting: EditAccountingBase = { apiKeyInfo: policy.apiKeyInfo, startTime };
-  const noLog = resolveNoLogEnabled(policy.apiKeyInfo, request.headers);
-  const correlationId =
-    resolveIncomingCorrelationId(request.headers.get("x-correlation-id")) ?? generateRequestId();
 
   const parsed = parseImageModel(resolvedModel);
   const providerConfig = parsed.provider ? getImageProvider(parsed.provider) : null;
@@ -1129,7 +1114,7 @@ async function postHandler(request: Request, _context?: unknown) {
     return runDirectAgnesEdit(
       resolvedModel,
       parsed,
-      { ...input, request, noLog, correlationId },
+      { ...input, request },
       allowedConnections,
       accounting
     );
@@ -1223,8 +1208,6 @@ async function postHandler(request: Request, _context?: unknown) {
       requestedModel: resolvedModel,
       credentials,
       allowedConnections,
-      noLog,
-      correlationId,
       execute: async (attemptCredentials) => {
         const connectionId =
           typeof (attemptCredentials as { connectionId?: unknown } | null)?.connectionId ===
@@ -1537,8 +1520,6 @@ async function postHandler(request: Request, _context?: unknown) {
       credentials,
       // GHSA-3w2r: account fallback stays inside the key's connection scope.
       allowedConnections,
-      noLog,
-      correlationId,
       // Each credential attempt is billed on its own result; a failed attempt records nothing.
       execute: (creds) =>
         runImageRequestWithAccounting(
@@ -1560,8 +1541,6 @@ async function postHandler(request: Request, _context?: unknown) {
               credentials: creds,
               log,
               signal: request.signal,
-              noLog,
-              correlationId,
             })
         ),
     });

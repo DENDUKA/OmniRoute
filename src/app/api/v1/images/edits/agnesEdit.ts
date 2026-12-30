@@ -75,11 +75,7 @@ export function agnesComboReferenceRejection(
 export type AgnesEditInput = Pick<
   EditInput,
   "prompt" | "size" | "responseFormat" | "images" | "hasMask" | "options"
-> & {
-  request: Request;
-  noLog?: boolean;
-  correlationId?: string | null;
-};
+> & { request: Request };
 
 /** Validate without credentials or network traffic, before a combo considers dispatch. */
 export function agnesEditValidationError(
@@ -159,8 +155,6 @@ export async function dispatchAgnesEdit(
       signal: ctx.request.signal,
       longJobs: getImageLongJobOptions(),
       logPath: "/v1/images/edits",
-      noLog: ctx.noLog === true,
-      correlationId: ctx.correlationId ?? null,
     })) as ImageComboDispatchResult;
   const connectionId = (credentials as { connectionId?: unknown } | null)?.connectionId;
   return resolveAndRunImageEditWithProxy(

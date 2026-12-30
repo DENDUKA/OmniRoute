@@ -57,10 +57,6 @@ import {
   getConfiguredTimeout,
 } from "@/shared/utils/fetchTimeout";
 import { sanitizeErrorMessage } from "../utils/error.ts";
-import {
-  ensureAntigravityDiagnosticFetch,
-  runWithAntigravityDiagnosticContext,
-} from "../utils/antigravityHttpDiagnostics.ts";
 import { isCodexImagesApiModel } from "../config/codexQuotaScopes.ts";
 
 import { hasRequestedOutputFormat, normalizeImageOutput } from "./imageGeneration/outputFormat.ts";
@@ -432,12 +428,6 @@ export async function handleImageGeneration({
   prepareFalInput = null,
   onCredentialsRefreshed = undefined,
   logPath = "/v1/images/generations",
-  // Per-key `no_log` OR `x-omniroute-no-log` resolved by every public image route. The
-  // Antigravity diagnostics journal keeps only a metadata shell when this is true.
-  noLog = false,
-  // Caller correlation id (`X-Correlation-Id`, or a per-request generated id) so image
-  // diagnostics link to the client request instead of an unlinked background operation.
-  correlationId = null,
 }) {
   body = clampPollBody(body);
   // Retirement guards: the retired-provider sets hold bare provider ids only, so testing
@@ -587,8 +577,6 @@ export async function handleImageGeneration({
           signal,
           clientHeaders,
           peerLocality,
-          noLog,
-          correlationId,
         }),
     });
   }
@@ -652,16 +640,7 @@ export async function handleImageGeneration({
   }
 
   if (providerConfig.format === "gemini-image") {
-    return handleGeminiImageGeneration({
-      model,
-      providerConfig,
-      body,
-      credentials,
-      signal,
-      log,
-      noLog,
-      correlationId,
-    });
+    return handleGeminiImageGeneration({ model, providerConfig, body, credentials, signal, log });
   }
 
   if (providerConfig.format === "gemini-ai-image") {
@@ -1291,16 +1270,12 @@ async function handleGeminiImageGeneration({
   credentials,
   signal = null,
   log,
-  noLog = false,
-  correlationId = null,
 }: {
   model: string;
   providerConfig: { baseUrl: string };
   body: Record<string, unknown>;
   credentials: Record<string, unknown> | null | undefined;
   signal?: AbortSignal | null;
-  noLog?: boolean;
-  correlationId?: string | null;
   log: {
     info: (tag: string, message: string) => void;
     warn?: (tag: string, message: string) => void;
@@ -1359,7 +1334,6 @@ async function handleGeminiImageGeneration({
         error:
           "Missing Google projectId for Antigravity account. Please reconnect OAuth in Providers so OmniRoute can fetch your Cloud Code project.",
         requestBody: logRequestBody,
-        noLog: noLog === true,
       }),
       submissionState: "not-submitted" as const,
     };
@@ -1368,12 +1342,7 @@ async function handleGeminiImageGeneration({
   const refs = geminiInline.buildGeminiImageUserParts(body, promptText);
   if ("error" in refs) {
     const err = { provider, model, status: 400, startTime, requestBody: logRequestBody };
-    return saveImageErrorResult({
-      ...err,
-      error: refs.error,
-      retryable: false,
-      noLog: noLog === true,
-    });
+    return saveImageErrorResult({ ...err, error: refs.error, retryable: false });
   }
   const antigravityBody = {
     project: projectId,
@@ -1405,50 +1374,20 @@ async function handleGeminiImageGeneration({
   applyAntigravityClientProfileHeaders(headers, credentialRecord);
 
   if (log) {
-    if (noLog) {
-      log.info(
-        "IMAGE",
-        `antigravity/${model} (gemini) | ${aspectRatio} ${imageSize ?? "default"} | refs: ${refs.referenceCount}`
-      );
-    } else {
-      const promptPreview = promptText.slice(0, 60);
-      log.info(
-        "IMAGE",
-        `antigravity/${model} (gemini) | prompt: "${promptPreview}..." | ${aspectRatio} ${imageSize ?? "default"} | refs: ${refs.referenceCount}`
-      );
-    }
+    const promptPreview = promptText.slice(0, 60);
+    log.info(
+      "IMAGE",
+      `antigravity/${model} (gemini) | prompt: "${promptPreview}..." | ${aspectRatio} ${imageSize ?? "default"} | refs: ${refs.referenceCount}`
+    );
   }
 
   try {
-    const connectionId =
-      typeof credentialRecord.connectionId === "string" && credentialRecord.connectionId
-        ? credentialRecord.connectionId
-        : null;
-    const response = await runWithAntigravityDiagnosticContext(
-      {
-        logicalId: correlationId || undefined,
-        operation: "image_generation",
-        provider,
-        connectionId,
-        model,
-        // Image generation is a synchronous client request, not an unlinked background job.
-        background: false,
-        noLog: noLog === true,
-        newLogicalRequest: true,
-      },
-      () =>
-        ensureAntigravityDiagnosticFetch(fetch, {
-          transport: "node_fetch",
-          provider,
-          connectionId,
-          model,
-        })(url, {
-          method: "POST",
-          headers,
-          body: JSON.stringify(antigravityBody),
-          ...(signal ? { signal } : {}),
-        })
-    );
+    const response = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(antigravityBody),
+      ...(signal ? { signal } : {}),
+    });
 
     if (!response.ok) {
       const errorText = await response.text();
@@ -1456,12 +1395,7 @@ async function handleGeminiImageGeneration({
       const safeErrorLog =
         typeof safeError === "string" ? safeError : JSON.stringify(safeError ?? {});
       if (log) {
-        log.error(
-          "IMAGE",
-          noLog
-            ? `antigravity error ${response.status}`
-            : `antigravity error ${response.status}: ${safeErrorLog.slice(0, 200)}`
-        );
+        log.error("IMAGE", `antigravity error ${response.status}: ${safeErrorLog.slice(0, 200)}`);
       }
 
       saveCallLog({
@@ -1473,7 +1407,6 @@ async function handleGeminiImageGeneration({
         duration: Date.now() - startTime,
         error: safeErrorLog.slice(0, 500),
         requestBody: logRequestBody,
-        ...(noLog ? { noLog: true } : {}),
       }).catch(() => {});
 
       return { success: false, status: response.status, error: safeError };
@@ -1486,11 +1419,7 @@ async function handleGeminiImageGeneration({
     const extracted = geminiInline.extractGeminiImageResults(responseBody, promptText);
     if (extracted.error) {
       const err = { provider, model, status: 502, startTime, requestBody: logRequestBody };
-      return saveImageErrorResult({
-        ...err,
-        error: sanitizeErrorMessage(extracted.error),
-        noLog: noLog === true,
-      });
+      return saveImageErrorResult({ ...err, error: sanitizeErrorMessage(extracted.error) });
     }
 
     saveCallLog({
@@ -1503,7 +1432,6 @@ async function handleGeminiImageGeneration({
       tokens: { prompt_tokens: 0, completion_tokens: 0 },
       requestBody: logRequestBody,
       responseBody: { images_count: extracted.images.length },
-      ...(noLog ? { noLog: true } : {}),
     }).catch(() => {});
 
     return {
@@ -1515,10 +1443,7 @@ async function handleGeminiImageGeneration({
     };
   } catch (err) {
     if (log) {
-      log.error(
-        "IMAGE",
-        noLog ? "antigravity fetch error" : `antigravity fetch error: ${err.message}`
-      );
+      log.error("IMAGE", `antigravity fetch error: ${err.message}`);
     }
 
     saveCallLog({
@@ -1530,7 +1455,6 @@ async function handleGeminiImageGeneration({
       duration: Date.now() - startTime,
       error: err.message,
       requestBody: logRequestBody,
-      ...(noLog ? { noLog: true } : {}),
     }).catch(() => {});
 
     return {

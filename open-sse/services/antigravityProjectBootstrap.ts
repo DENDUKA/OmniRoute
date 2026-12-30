@@ -26,11 +26,6 @@ import {
   getAntigravityOnboardUrls,
 } from "../config/antigravityUpstream.ts";
 import { createAntigravityCliFetch } from "../utils/antigravityGoFetch.ts";
-import {
-  ensureAntigravityDiagnosticFetch,
-  runWithAntigravityDiagnosticContext,
-  runWithAntigravitySendMeta,
-} from "../utils/antigravityHttpDiagnostics.ts";
 
 const LOAD_CODE_ASSIST_PATH = "/v1internal:loadCodeAssist";
 const BOOTSTRAP_TIMEOUT_MS = 8_000;
@@ -143,18 +138,14 @@ async function tryLoadCodeAssist(
     if (signal?.aborted) throw signal.reason;
     try {
       const timeoutSignal = AbortSignal.timeout(BOOTSTRAP_TIMEOUT_MS);
-      const response = await runWithAntigravitySendMeta(
-        { retryReason: i > 0 ? "endpoint_fallback" : undefined },
-        () =>
-          fetchImpl(url, {
-            method: "POST",
-            headers,
-            body: JSON.stringify({
-              metadata: getAntigravityLoadCodeAssistMetadata(clientProfile),
-            }),
-            signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
-          })
-      );
+      const response = await fetchImpl(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          metadata: getAntigravityLoadCodeAssistMetadata(clientProfile),
+        }),
+        signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
+      });
 
       if (!response.ok) {
         console.warn(
@@ -248,22 +239,17 @@ async function tryOnboardUser(
     metadata: getAntigravityLoadCodeAssistMetadata(clientProfile),
   });
 
-  for (let urlIndex = 0; urlIndex < urls.length; urlIndex++) {
-    const url = urls[urlIndex];
+  for (const url of urls) {
     for (let attempt = 1; attempt <= ONBOARD_POLL_MAX_ATTEMPTS; attempt++) {
       if (signal?.aborted) throw signal.reason;
       try {
         const timeoutSignal = AbortSignal.timeout(ONBOARD_TIMEOUT_MS);
-        const retryReason =
-          attempt > 1 ? "poll_retry" : urlIndex > 0 ? "endpoint_fallback" : undefined;
-        const response = await runWithAntigravitySendMeta({ retryReason }, () =>
-          fetchImpl(url, {
-            method: "POST",
-            headers,
-            body,
-            signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
-          })
-        );
+        const response = await fetchImpl(url, {
+          method: "POST",
+          headers,
+          body,
+          signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
+        });
 
         if (!response.ok) {
           console.warn(
@@ -358,14 +344,9 @@ function createProjectBootstrapFetch(
   fetchImpl: FetchLike,
   clientProfile: AntigravityClientProfile
 ) {
-  const base =
-    clientProfile === "cli" && fetchImpl === fetch
-      ? createAntigravityCliFetch("cli", { provider: "antigravity", fallbackFetch: fetchImpl })
-      : fetchImpl;
-  return ensureAntigravityDiagnosticFetch(base, {
-    transport: "node_fetch",
-    provider: "antigravity",
-  });
+  return clientProfile === "cli" && fetchImpl === fetch
+    ? createAntigravityCliFetch("cli", { provider: "antigravity", fallbackFetch: fetchImpl })
+    : fetchImpl;
 }
 
 /**
@@ -387,30 +368,6 @@ export async function ensureAntigravityProjectAssigned(
   onAgeRestriction?: OnAgeRestriction,
   authMethod?: unknown
 ): Promise<string | undefined> {
-  // One logical background request spans loadCodeAssist, onboardUser and the
-  // follow-up loadCodeAssist retry; individual sends keep their own operation.
-  return runWithAntigravityDiagnosticContext(
-    { operation: "load_code_assist", provider: "antigravity", background: true },
-    () =>
-      ensureAntigravityProjectAssignedInner(
-        accessToken,
-        fetchImpl,
-        clientProfile,
-        signal,
-        onAgeRestriction,
-        authMethod
-      )
-  );
-}
-
-async function ensureAntigravityProjectAssignedInner(
-  accessToken: string,
-  fetchImpl: FetchLike = fetch,
-  clientProfile: AntigravityClientProfile = "ide",
-  signal?: AbortSignal,
-  onAgeRestriction?: OnAgeRestriction,
-  authMethod?: unknown
-): Promise<string | undefined> {
   const bootFetch = createProjectBootstrapFetch(fetchImpl, clientProfile);
   const cacheKey = getProjectCacheKey(accessToken, clientProfile);
   if (projectCache.has(cacheKey)) {
@@ -422,18 +379,7 @@ async function ensureAntigravityProjectAssignedInner(
   }
 
   const loadCodeAssist = () =>
-    runWithAntigravityDiagnosticContext(
-      { operation: "load_code_assist", provider: "antigravity", background: true },
-      () =>
-        tryLoadCodeAssist(
-          accessToken,
-          bootFetch,
-          clientProfile,
-          signal,
-          onAgeRestriction,
-          authMethod
-        )
-    );
+    tryLoadCodeAssist(accessToken, bootFetch, clientProfile, signal, onAgeRestriction, authMethod);
   const { projectId, tierId, ageRestricted } = await loadCodeAssist();
   if (ageRestricted) return undefined;
 
@@ -457,17 +403,13 @@ async function ensureAntigravityProjectAssignedInner(
         let succeeded = false;
         let requiresManual = false;
         try {
-          const status = await runWithAntigravityDiagnosticContext(
-            { operation: "onboard_user", provider: "antigravity", background: true },
-            () =>
-              tryOnboardUser(
-                accessToken,
-                bootFetch,
-                clientProfile,
-                tierId,
-                signal,
-                authMethod
-              )
+          const status = await tryOnboardUser(
+            accessToken,
+            bootFetch,
+            clientProfile,
+            tierId,
+            signal,
+            authMethod
           );
           if (status === "requires_manual_project") {
             markRequiresManualProject(cacheKey);

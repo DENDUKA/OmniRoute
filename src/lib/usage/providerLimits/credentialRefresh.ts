@@ -15,7 +15,6 @@ import {
   rotationGroupFor,
   serializeRefresh,
 } from "@omniroute/open-sse/services/refreshSerializer.ts";
-import { runWithAntigravityBackgroundContext } from "@omniroute/open-sse/utils/antigravityHttpDiagnostics.ts";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -161,14 +160,7 @@ export async function refreshAndUpdateCredentialsWithResolver(
   }
 
   const refreshResult = (await serializeRefresh(connection.provider, () =>
-    runWithAntigravityBackgroundContext(
-      {
-        operation: "oauth_refresh",
-        provider: connection.provider,
-        connectionId: connection.id ?? null,
-      },
-      () => executor.refreshCredentials(credentials, console)
-    )
+    executor.refreshCredentials(credentials, console)
   )) as CredentialRefreshResult | null;
 
   // A dead refresh token surfaces as an unrecoverable sentinel, not a falsy

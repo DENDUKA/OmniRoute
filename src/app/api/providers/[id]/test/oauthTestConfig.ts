@@ -28,36 +28,17 @@ import {
   createAntigravityCliFetch,
   type AntigravityFetchLike,
 } from "@omniroute/open-sse/utils/antigravityGoFetch.ts";
-import {
-  isAntigravityDiagnosticsEnabledForSend,
-  runWithAntigravityDiagnosticContext,
-} from "@omniroute/open-sse/utils/antigravityHttpDiagnostics.ts";
 
 export function getOAuthTestFetcher(connection: {
   provider?: unknown;
   providerSpecificData?: unknown;
-  id?: unknown;
 }): AntigravityFetchLike {
   const provider =
     typeof connection?.provider === "string" ? connection.provider.toLowerCase() : "";
   if (provider === "antigravity" || provider === "agy") {
-    const connectionId =
-      typeof connection.id === "string" && connection.id.trim() ? connection.id.trim() : null;
-    const baseFetch = createAntigravityCliFetch(getAntigravityClientProfile(connection as never), {
+    return createAntigravityCliFetch(getAntigravityClientProfile(connection as never), {
       provider,
-      connectionId,
     });
-    if (!isAntigravityDiagnosticsEnabledForSend()) return baseFetch;
-    return (input, init) =>
-      runWithAntigravityDiagnosticContext(
-        {
-          operation: "connection_test",
-          provider,
-          connectionId,
-          background: true,
-        },
-        () => baseFetch(input, init)
-      );
   }
   return fetch;
 }
@@ -93,35 +74,23 @@ async function buildAntigravityProbe(
   let projectId = connectionProjectId || storedProjectId;
   if (!projectId && accessToken) {
     try {
-      const discoveredProjectId = await runWithAntigravityDiagnosticContext(
-        {
-          operation: "load_code_assist",
-          provider: "antigravity",
-          connectionId: connection.id ?? null,
-          background: true,
+      const discoveredProjectId = await ensureAntigravityProjectAssigned(
+        accessToken,
+        createAntigravityCliFetch(profile, { provider: "antigravity" }),
+        profile,
+        AbortSignal.timeout(8000),
+        async (upstreamErrorBody) => {
+          if (!connection.id) return;
+          await recordAntigravityVerificationUrl({
+            provider: connection.provider,
+            connectionId: connection.id,
+            upstreamErrorBody,
+            message: "",
+          }).catch(() => {
+            console.warn("[OAuthTest] Could not store the antigravity age verification link");
+          });
         },
-        () =>
-          ensureAntigravityProjectAssigned(
-            accessToken,
-            createAntigravityCliFetch(profile, {
-              provider: "antigravity",
-              connectionId: connection.id ?? null,
-            }),
-            profile,
-            AbortSignal.timeout(8000),
-            async (upstreamErrorBody) => {
-              if (!connection.id) return;
-              await recordAntigravityVerificationUrl({
-                provider: connection.provider,
-                connectionId: connection.id,
-                upstreamErrorBody,
-                message: "",
-              }).catch(() => {
-                console.warn("[OAuthTest] Could not store the antigravity age verification link");
-              });
-            },
-            providerSpecificData?.authMethod
-          )
+        providerSpecificData?.authMethod
       );
       if (discoveredProjectId && discoveredProjectId !== ANTIGRAVITY_REQUIRES_MANUAL_PROJECT) {
         projectId = discoveredProjectId;

@@ -1,5 +1,4 @@
 import { ensureUsageEvidenceSchema } from "./usageEvidenceSchema";
-import { migrateLegacyAntigravityHttpDiagnosticsFromMainDb } from "./antigravityHttpDiagnosticsStorage";
 /**
  * db/core.js — Database infrastructure: schema, singleton, utils, migration.
  *
@@ -1367,17 +1366,6 @@ export function getDbInstance(): SqliteDatabase {
     // column set, where the CREATE TABLE is a no-op but the indexes still reference columns
     // the healers below are the ones adding.
     db.exec(SCHEMA_TABLES_SQL);
-    // Diagnostics moved to their own SQLite file. Move/drop any tables left
-    // by an earlier build BEFORE runMigrations() takes its pre-migration backup,
-    // so a main-DB backup never carries diagnostic payloads.
-    try {
-      migrateLegacyAntigravityHttpDiagnosticsFromMainDb(db);
-    } catch (error: unknown) {
-      console.warn(
-        "[DB] Legacy Antigravity diagnostics migration failed:",
-        error instanceof Error ? error.message : String(error)
-      );
-    }
     ensureProviderConnectionsColumns(db);
     ensureUsageHistoryColumns(db);
     ensureCallLogsColumns(db);
