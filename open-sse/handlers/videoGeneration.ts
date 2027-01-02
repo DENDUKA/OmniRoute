@@ -10,12 +10,14 @@ import { applyOpenRouterRouting } from "../services/openRouterRouting.ts";
 
 import { getVideoProvider, parseVideoModel } from "../config/videoRegistry.ts";
 import { kieExecutor } from "../executors/kie.ts";
+import { buildKieVideoPayload } from "./kieMedia/video.ts";
 import { vertexGenerateVideo } from "../executors/vertexMedia.ts";
 import { handleGoogleFlowVideoGeneration } from "./videoGeneration/googleFlowHandler.ts";
 import { handleDeepinfraVideoGeneration } from "./videoGeneration/deepinfraHandler.ts";
 import { handleLeonardoVideoGeneration } from "./videoGeneration/leonardoHandler.ts";
 import { handleDashscopeVideoGeneration } from "./videoGeneration/dashscopeHandler.ts";
 import { handleMinimaxVideoGeneration } from "./videoGeneration/minimaxHandler.ts";
+import { generatePixelRouter } from "./mediaGeneration/pixelrouter.ts";
 import { handleNovitaVideoGeneration } from "./videoGeneration/novitaHandler.ts";
 import { handleXaiVideoGeneration } from "./videoGeneration/xaiGrokImagineHandler.ts";
 import { handleSegmindVideoGeneration } from "./videoGeneration/providers/segmind.ts";
@@ -200,6 +202,7 @@ export async function recordVideoJobCall({
         status: String(status),
         success: result.success,
         latencyMs: durationMs,
+        ...(result.costUsd !== undefined && { tokens: { cost_usd: result.costUsd } }),
         ...(error ? { errorCode: error.slice(0, 200) } : {}),
       },
       { deduplicate: false }
@@ -339,6 +342,17 @@ async function handleVideoGeneration({
       signal,
       ...resolveVideoJobPollingOverrides(body),
     });
+  }
+  if (providerConfig.format === "pixelrouter-video") {
+    const startTime = Date.now();
+    const result = await generatePixelRouter({ type: "video", model, body, credentials, signal });
+    await recordVideoJobCall({ provider, model, result, durationMs: Date.now() - startTime });
+    if ("error" in result) return result;
+    return {
+      success: true,
+      costUsd: result.costUsd,
+      data: { created: Math.floor(Date.now() / 1000), data: [{ url: result.url, format: "mp4" }] },
+    };
   }
   if (providerConfig.format === "openai-video") {
     return handleOpenAIVideoGeneration({ model, provider, providerConfig, body, credentials, log });
@@ -917,14 +931,18 @@ function normalizeKieVideoResult(recordData: unknown): string[] {
   const data = isJsonObject(record.data) ? record.data : {};
   const response = isJsonObject(data.response) ? data.response : {};
   const resultJson = parseKieResultJson(recordData);
+  // Veo 3.1 at 1080p or 4k answers here; `origin_urls` beside it is only the 720p copy.
+  const upscaled = isJsonObject(resultJson.data) ? resultJson.data.result_urls : undefined;
 
-  const urls = Array.isArray(resultJson?.resultUrls)
-    ? (resultJson.resultUrls as string[])
-    : Array.isArray(resultJson?.videoUrls)
-      ? (resultJson.videoUrls as string[])
-      : Array.isArray(response.resultUrls)
-        ? (response.resultUrls as string[])
-        : [];
+  const urls = Array.isArray(upscaled)
+    ? (upscaled as string[])
+    : Array.isArray(resultJson?.resultUrls)
+      ? (resultJson.resultUrls as string[])
+      : Array.isArray(resultJson?.videoUrls)
+        ? (resultJson.videoUrls as string[])
+        : Array.isArray(response.resultUrls)
+          ? (response.resultUrls as string[])
+          : [];
 
   return urls.filter((url: unknown) => typeof url === "string" && url.length > 0);
 }
@@ -973,22 +991,13 @@ async function handleKieVideoGeneration({
     return { success: false, status: 401, error: "KIE API key is required" };
   }
 
-  const payload = {
-    model,
-    input: {
-      prompt,
-      duration: body.duration ? String(body.duration) : "5",
-      aspect_ratio: typeof body.aspect_ratio === "string" ? body.aspect_ratio : "16:9",
-      sound: body.sound === true,
-    },
-  };
-
   if (log) {
     const promptPreview = String(body.prompt ?? "").slice(0, 60);
     log.info("VIDEO", `${provider}/${model} (kie-video) | prompt: "${promptPreview}..."`);
   }
 
   try {
+    const payload = await buildKieVideoPayload({ model, prompt, body, token, signal });
     const createData = await kieExecutor.createTask({ baseUrl, token, payload });
     const taskId = getKieTaskId(createData);
     if (!taskId) {
